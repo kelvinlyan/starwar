@@ -1906,6 +1906,94 @@ function collectionLoader(storage = profileStorage()) {
     });
 }
 
+test('Only a missing normal profile opens directly in battle, once assets are ready', async () => {
+    const storage = profileStorage();
+    const local = collectionLoader(storage);
+    const { Outpost } = local('./Outpost');
+    local('./Visuals').Visuals.load = async () => ({});
+    function launch(testUnlocks = false) {
+        const root = new Outpost();
+        root.isValid = true;
+        root.testUnlocks = testUnlocks;
+        root.feedback.load = root.showLaunch = () => {};
+        root.layouts = [];
+        root.layout = () => root.layouts.push(root.battle ? 'battle' : 'home');
+        root.loadArt = () => { root.ready = Outpost.prototype.loadArt.call(root); };
+        root.start();
+        return root;
+    }
+    const first = launch();
+    first.onGameHide();
+    first.onGameShow();
+    assert.equal(storage.size, 0, 'returning while loading must not consume first entry');
+    await first.ready;
+    assert.deepEqual(first.layouts, ['battle']);
+    assert.ok(first.battle.opening);
+    assert.equal(first.battle.model.ore, 100);
+    const saved = JSON.parse(storage.get('cute.upgrades.v1'));
+    assert.equal(saved.bestClearedWave, 0);
+    assert.equal(JSON.parse(saved.research).inBattle, false);
+    const returning = launch();
+    await returning.ready;
+    assert.deepEqual(returning.layouts, ['home']);
+    assert.equal(returning.profile.ore, 500);
+    first.battle.actions.home({});
+    first.startBattle();
+    assert.equal(first.battle.opening, undefined);
+    const testing = launch(true);
+    await testing.ready;
+    assert.deepEqual(testing.layouts, ['home']);
+});
+
+test('Opening radio waits for a successful hire, then gives the reply time before the first-fire hint', () => {
+    const { OpeningChannel } = collectionLoader()('./OpeningChannel');
+    const game = battle();
+    const channel = new OpeningChannel(game);
+    let frame;
+    channel.view = (cue, age, highlight) => { frame = [cue, highlight]; };
+    channel.update(1, true);
+    assert.deepEqual(frame, ['call', true]);
+    channel.update(5, false);
+    assert.deepEqual(frame, [undefined, false]);
+    channel.update(1, true);
+    assert.deepEqual(frame, ['call', true]);
+    channel.update(1, true);
+    assert.deepEqual(frame, ['recruit', true]);
+    assert.equal(game.buy('rifle'), '');
+    channel.update(0, true);
+    assert.deepEqual(frame, ['reply', false]);
+    game.effects.push({ type: 'shot', source: 'rifle' });
+    channel.update(0.5, true);
+    assert.deepEqual(frame, ['reply', false]);
+    game.effects.length = 0;
+    game.kills = 1;
+    channel.update(2.5, true);
+    assert.deepEqual(frame, ['defend', false]);
+    channel.update(3, true);
+    assert.deepEqual(frame, [undefined, false]);
+    assert.ok(channel.done);
+});
+
+test('Opening marker respects affordability and expires after the first round without inventing a second soldier', () => {
+    const { OpeningChannel } = collectionLoader()('./OpeningChannel');
+    const game = battle();
+    const channel = new OpeningChannel(game);
+    const frames = [];
+    channel.view = (cue, age, highlight) => frames.push([cue, highlight]);
+    game.ore = 0;
+    assert.ok(game.buy('rifle'));
+    channel.update(3, true);
+    assert.deepEqual(frames.at(-1), [undefined, false]);
+    game.ore = 25;
+    channel.update(0, true);
+    assert.deepEqual(frames.at(-1), ['recruit', true]);
+    game.wave = 2;
+    channel.update(0, true);
+    assert.deepEqual(frames.at(-1), [undefined, false]);
+    assert.ok(channel.done);
+    assert.equal(game.levels.rifle, 1);
+});
+
 test('Default startup ignores test grants and saves normal progress separately from test and original profiles', () => {
     const storage = profileStorage();
     const original = 'border-outpost.upgrades.v1';

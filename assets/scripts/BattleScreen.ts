@@ -5,6 +5,7 @@ import { Feedback, Preferences } from './Feedback';
 import { BattleButtonFx } from './BattleButtonFx';
 import { BattleArt, overviewZoom } from './BattleArt';
 import { BattleMotion } from './BattleMotion';
+import { OpeningChannel } from './OpeningChannel';
 import { DefeatSequence } from './DefeatSequence';
 import { eventEnterSeconds, eventExitSeconds, eventTransitionSeconds } from './Waves';
 import { buildings, Camp } from './Buildings';
@@ -89,9 +90,12 @@ export class BattleScreen {
     private oil!: Label;
     private oreIncome!: Label;
     private oilIncome!: Label;
+    private readonly opening?: OpeningChannel;
 
     constructor(private ui: Visuals, readonly model: Defense, private actions: Actions, private feedback: Feedback,
-        private savePreferences: () => void) {}
+        private savePreferences: () => void, showOpening = false) {
+        if (showOpening) this.opening = new OpeningChannel(model);
+    }
 
     mount(root: Node, height: number) {
         this.model.motion ??= new BattleMotion();
@@ -114,6 +118,8 @@ export class BattleScreen {
         this.makeHeader();
         this.makeZoomControls(viewport);
         this.makeConsole();
+        this.opening?.mount(this.ui, root, this.fieldBottom, this.lists!.recruit.recruitButton('rifle')!,
+            this.healthBar, this.waveBar);
         this.makePausePanel();
         const shade = nodeAt(root, '失守遮罩', 0, 0, WIDTH, height);
         shade.active = false;
@@ -140,9 +146,11 @@ export class BattleScreen {
 
     update(delta: number) {
         this.buttonFx.update(delta);
-        if (!this.canPurchase) this.purchaseHold.cancel();
-        if (this.results || this.withdrawn || this.eventOpen || this.supplyAd?.activeInHierarchy) return;
         const dt = Math.min(delta, 0.12);
+        const canPurchase = this.canPurchase;
+        if (!canPurchase) this.purchaseHold.cancel();
+        this.opening?.update(dt, canPurchase);
+        if (this.results || this.withdrawn || this.eventOpen || this.supplyAd?.activeInHierarchy) return;
         if (this.defeat) {
             this.updateDefeat(dt);
             return;
@@ -458,6 +466,7 @@ export class BattleScreen {
 
     private switchTab(tab: Tab) {
         this.purchaseHold.cancel();
+        if (tab !== this.tab) this.opening?.dismissRequest();
         this.tab = tab;
         this.lists!.research.container.active = tab === 'research';
         this.lists!.recruit.container.active = tab === 'recruit';
@@ -478,6 +487,7 @@ export class BattleScreen {
             this.refresh();
             return false;
         }
+        if (key !== 'rifle') this.opening?.dismissRequest();
         this.feedback.play(research ? 'upgrade' : 'deploy', 165);
         const repeating = this.purchaseHold.active;
         if (repeating && this.model.blockage(key)) this.purchaseHold.cancel();
@@ -526,6 +536,7 @@ export class BattleScreen {
         }
         this.objectivePanel.refresh(model.objective, this.objectiveFlashTime > 0);
         this.lists![this.tab].refresh();
+        this.opening?.update(0, this.canPurchase);
         if (this.results || (!model.finished && !this.withdrawn)) return;
         this.purchaseHold.cancel();
         this.closeDetails();

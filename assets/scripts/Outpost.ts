@@ -137,6 +137,7 @@ export class Outpost extends Component {
     private bestClearedWave = 0;
     private testUnlocks = unlockBuildingsAndSentinelsForTesting;
     private profileKey = PROFILE_KEY;
+    private openingPending = false;
     private passClaims = new Set<string>();
     private passScroll?: ScrollView;
     private reward?: RewardAmounts;
@@ -202,14 +203,22 @@ export class Outpost extends Component {
         }
         this.loading?.destroy();
         this.loading = undefined;
-        this.layout();
+        if (this.openingPending) {
+            this.openingPending = false;
+            this.startBattle(true);
+            // The normal profile itself marks first entry, even before wave 1 is cleared.
+            if (this.hiddenAt === undefined) this.saveProfile();
+        } else this.layout();
     }
 
     private loadProfile() {
         this.profile.ore = startingWallet.gold;
         try {
             const raw = sys.localStorage.getItem(this.profileKey);
-            if (!raw) return;
+            if (!raw) {
+                this.openingPending = !this.testUnlocks;
+                return;
+            }
             const data = JSON.parse(raw);
             this.feedback.restore(data.preferences);
             if (typeof data.research === 'string') this.profile.restore(data.research);
@@ -357,7 +366,8 @@ export class Outpost extends Component {
         this.feedback.suspendMusic(false);
         this.daily.refresh();
         this.shop.refresh();
-        this.saveProfile();
+        // Returning during loading must not consume the opening if the assets still need a retry.
+        if (!this.openingPending) this.saveProfile();
         if (!this.battle && this.ui) this.layout();
     }
 
@@ -452,7 +462,7 @@ export class Outpost extends Component {
         this.navigate();
     }
 
-    private startBattle() {
+    private startBattle(showOpening = false) {
         this.playerPanel = undefined;
         this.reward = undefined;
         this.feedback.play('deploy');
@@ -517,7 +527,7 @@ export class Outpost extends Component {
                 this.saveProfile();
                 return loot;
             },
-        }, this.feedback, () => this.saveProfile());
+        }, this.feedback, () => this.saveProfile(), showOpening);
         this.layout(true);
     }
 

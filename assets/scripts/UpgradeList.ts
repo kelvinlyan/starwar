@@ -12,7 +12,7 @@ type ResearchRow = {
 };
 type RecruitRow = {
     key: Upgrade; title: Label; detail: Label; icon: Sprite; income?: Sprite;
-    face: Sprite; price: Label; oilPrice: Label; ore: Sprite; oil: Sprite; state?: string;
+    hit: Node; face: Sprite; price: Label; oilPrice: Label; ore: Sprite; oil: Sprite; state?: string;
 };
 const priceWidth = 141;
 const researchPriceWidth = 86;
@@ -202,8 +202,12 @@ export class UpgradeList {
         const price = label(root, '', bx + 63, cy, 68, 16, INK, true, true);
         const oilPrice = label(root, '', bx + 64, cy + 11, 68, 16, INK, true, true);
         if (soldier && inspect) button(root, '查看' + name + '详情', 0, 0, bx - 6, h, () => inspect(key), icon);
-        button(root, capacity ? '扩充人口' : '雇佣' + name, bx - 3, by - 3, recruitPriceWidth + 6, recruitPriceHeight + 6, purchase, face, this.hold);
-        this.recruitRows.push({ key, title, detail, icon, income, face, price, oilPrice, ore, oil });
+        const hit = button(root, capacity ? '扩充人口' : '雇佣' + name, bx - 3, by - 3, recruitPriceWidth + 6, recruitPriceHeight + 6, purchase, face, this.hold);
+        this.recruitRows.push({ key, title, detail, icon, income, hit, face, price, oilPrice, ore, oil });
+    }
+
+    recruitButton(key: SoldierKind) {
+        return this.recruitRows.find(row => row.key === key)?.hit;
     }
 
     refresh() {

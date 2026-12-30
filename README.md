@@ -14,7 +14,7 @@ Cocos Creator 3.8.8 和 TypeScript 开发的竖屏基地防守游戏。在局外
 
 1. 在 Cocos Dashboard 导入仓库根目录，使用 Cocos Creator 3.8.8 打开。
 2. 在资源面板中双击 [Outpost.scene](assets/scenes/Outpost.scene)，点击编辑器顶部的预览按钮。
-3. 点击「战斗」进入 5 秒准备。开局已部署 1 名机枪兵，人口为 1/3。可用 25 矿物再雇佣 1 名机枪兵。
+3. 新档首次启动直接进入 5 秒战斗准备，显示[开场通讯](docs/preview/opening-channel.webp)。点机枪兵右侧的「25」雇佣援军，或点「跳过引导」自由操作。已有存档从首页点「战斗」开局。
 
 ### 运行本地试玩版
 
