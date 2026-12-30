@@ -1,0 +1,862 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>无限冲锋 · 动作预览</title>
+        <style>
+            :root {
+                color-scheme: dark;
+                --ink: #edf5ff;
+                --muted: #a3b8ce;
+                --blue: #78dce7;
+                --amber: #ffa354;
+                --line: #30445d;
+                --deep: #081524;
+            }
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                margin: 0;
+                min-height: 100vh;
+                color: var(--ink);
+                font:
+                    15px/1.55 'Microsoft YaHei UI',
+                    'PingFang SC',
+                    system-ui,
+                    sans-serif;
+                background: radial-gradient(ellipse at 71% 5%, #21395181, transparent 58%), #091523;
+            }
+            button,
+            input {
+                font: inherit;
+                color: inherit;
+            }
+            button {
+                cursor: pointer;
+                border: 0;
+                background: transparent;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 9px;
+                font-weight: 600;
+                border-radius: 7px;
+                min-height: 40px;
+                padding: 8px 13px;
+            }
+            button:hover {
+                background: #263d55;
+            }
+            button:focus-visible,
+            input:focus-visible {
+                outline: 2px solid var(--blue);
+                outline-offset: 2px;
+            }
+            button[aria-pressed='true'] {
+                background: linear-gradient(#ffb568, #ff8846);
+                color: #102037;
+                box-shadow: inset 0 1px #ffddaa;
+            }
+            main {
+                width: min(1270px, 100%);
+                margin: auto;
+                padding: 24px 32px 36px;
+            }
+            header,
+            .title,
+            .row,
+            .tabs,
+            .controls,
+            .modes,
+            .transport,
+            .brand {
+                display: flex;
+                align-items: center;
+            }
+            header {
+                justify-content: space-between;
+                padding: 4px 0 23px;
+                gap: 10px;
+                border-bottom: 1px solid var(--line);
+            }
+            .brand {
+                gap: 24px;
+            }
+            .logo {
+                font:
+                    bold italic 24px/1.1 'Microsoft YaHei UI',
+                    sans-serif;
+                letter-spacing: 1px;
+                transform: skewX(-5deg);
+                color: white;
+            }
+            .logo span {
+                color: var(--amber);
+            }
+            h1,
+            h2,
+            p {
+                margin: 0;
+            }
+            h1 {
+                font-size: 17px;
+                line-height: 25px;
+                font-weight: 500;
+                color: var(--muted);
+                border-left: 1px solid #47617c;
+                padding-left: 24px;
+            }
+            header small,
+            .index {
+                font:
+                    13px/1.4 Consolas,
+                    monospace;
+                color: var(--muted);
+                letter-spacing: 1px;
+            }
+            header small:before {
+                display: inline-block;
+                content: '';
+                margin: 0 9px 2px 0;
+                width: 6px;
+                height: 6px;
+                background: var(--blue);
+                border-radius: 50%;
+            }
+            .layout {
+                display: grid;
+                grid-template-columns: 264px minmax(0, 1fr);
+                gap: 25px;
+                margin-top: 24px;
+            }
+            aside {
+                min-width: 0;
+            }
+            .tabs,
+            .modes,
+            .speed {
+                background: #081422;
+                border: 1px solid var(--line);
+                border-radius: 9px;
+                padding: 4px;
+                gap: 4px;
+            }
+            .tabs button,
+            .modes button {
+                flex: 1;
+                white-space: nowrap;
+            }
+            .tabs button {
+                padding: 6px 9px;
+                min-height: 37px;
+            }
+            .roster {
+                margin-top: 12px;
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 9px;
+            }
+            .roster button {
+                position: relative;
+                flex-direction: column;
+                background: #15263a;
+                gap: 0;
+                padding: 8px 2px 9px;
+                border: 1px solid #233952;
+                font-size: 14px;
+                color: #c5d7e7;
+            }
+            .roster button:hover {
+                background: #20354a;
+            }
+            .roster button[aria-pressed='true'] {
+                border-color: #ffad69;
+                background: #402e27;
+                box-shadow: inset 0 0 18px #fb8f450d;
+                color: #ffbf82;
+            }
+            .roster button[aria-pressed='true']:before {
+                content: '';
+                position: absolute;
+                right: 7px;
+                top: 7px;
+                border-width: 0 8px 8px 0;
+                border-style: solid;
+                border-color: transparent var(--amber) transparent transparent;
+            }
+            .roster canvas {
+                width: 73px;
+                height: 55px;
+            }
+            .panel {
+                min-width: 0;
+                align-self: start;
+                background: #112337;
+                border: 1px solid var(--line);
+                border-radius: 14px;
+                overflow: hidden;
+                box-shadow: 0 16px 48px #02081744;
+            }
+            .title {
+                padding: 15px 21px;
+                gap: 14px;
+            }
+            h2 {
+                font-size: 22px;
+                font-weight: bold;
+            }
+            .family {
+                font-size: 13px;
+                color: var(--blue);
+                background: #1d3a4d;
+                letter-spacing: 2px;
+                padding: 2px 8px 2px 10px;
+                border-radius: 5px;
+            }
+            .index {
+                margin-left: auto;
+            }
+            .stage {
+                width: 100%;
+                aspect-ratio: 2/1.03;
+                position: relative;
+                isolation: isolate;
+                overflow: hidden;
+                background: #8295a8;
+            }
+            #scene {
+                display: block;
+                width: 100%;
+                height: 100%;
+            }
+            .stage:after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                pointer-events: none;
+                box-shadow: inset 0 0 70px 0 #10223435;
+            }
+            .status {
+                position: absolute;
+                top: 14px;
+                left: 15px;
+                font-size: 13px;
+                font-weight: 600;
+                color: #e3edf5;
+                background: #081928d4;
+                border-radius: 5px;
+                padding: 4px 12px;
+            }
+            .controls {
+                padding: 12px 15px;
+                gap: 15px;
+                background: #0c1a2b;
+            }
+            .controls button {
+                min-height: 36px;
+                padding: 5px 9px;
+            }
+            .transport {
+                gap: 2px;
+            }
+            .transport button svg {
+                width: 18px;
+                height: 18px;
+                fill: currentColor;
+            }
+            #play {
+                background: #293f56;
+                color: white;
+            }
+            #play:hover {
+                background: #3f5c79;
+            }
+            input[type='range'] {
+                accent-color: #ff9c51;
+                cursor: pointer;
+                height: 20px;
+                min-width: 40px;
+                flex: 1;
+                margin: 0;
+            }
+            #time {
+                font:
+                    13px/1.2 Consolas,
+                    monospace;
+                color: #b1c6db;
+                white-space: nowrap;
+            }
+            .speed {
+                display: flex;
+                gap: 2px;
+                padding: 2px;
+            }
+            .speed button {
+                font-size: 13px;
+                min-height: 29px;
+                border-radius: 5px;
+                min-width: 49px;
+            }
+            .speed button[aria-pressed='true'] {
+                color: #8ee6ff;
+                background: #233c52;
+                box-shadow: none;
+            }
+            .details {
+                padding: 15px 20px 18px;
+            }
+            .modes {
+                flex-wrap: wrap;
+            }
+            .modes button {
+                font-size: 14px;
+                min-height: 34px;
+                padding: 6px 8px;
+            }
+            .description {
+                min-height: 49px;
+                margin: 14px 0 1px;
+                display: flex;
+                align-items: baseline;
+                gap: 12px;
+                flex-wrap: wrap;
+                row-gap: 3px;
+            }
+            .description strong {
+                font-size: 16px;
+                color: #ffb873;
+            }
+            .description span {
+                font-size: 14px;
+                color: #c0cfe0;
+            }
+            footer {
+                color: var(--muted);
+                font-size: 13px;
+                padding: 16px 0 0;
+                text-align: right;
+            }
+            @media (min-width: 1320px) and (min-height: 920px) {
+                main {
+                    padding-top: 40px;
+                }
+                .layout {
+                    margin-top: 32px;
+                }
+            }
+            @media (max-width: 1000px) {
+                main {
+                    padding: 20px;
+                }
+                .layout {
+                    grid-template-columns: 210px minmax(0, 1fr);
+                    gap: 16px;
+                }
+                .controls {
+                    gap: 9px;
+                    padding: 10px;
+                }
+                .controls button {
+                    padding: 4px 7px;
+                }
+                .roster button {
+                    font-size: 13px;
+                }
+                .roster canvas {
+                    height: 44px;
+                    width: 59px;
+                }
+                .speed button {
+                    min-width: 37px;
+                }
+                .details {
+                    padding: 14px;
+                }
+                .modes button {
+                    font-size: 13px;
+                    min-height: 34px;
+                }
+            }
+            @media (max-width: 780px) {
+                main {
+                    padding: 14px 12px;
+                }
+                header {
+                    padding: 4px 4px 14px;
+                }
+                .brand {
+                    gap: 13px;
+                }
+                .logo {
+                    font-size: 20px;
+                }
+                h1 {
+                    font-size: 14px;
+                    padding-left: 13px;
+                }
+                .layout {
+                    display: flex;
+                    flex-direction: column;
+                    margin-top: 13px;
+                    gap: 15px;
+                }
+                .panel {
+                    order: -1;
+                    width: 100%;
+                }
+                .title {
+                    padding: 10px 14px;
+                    gap: 10px;
+                }
+                h2 {
+                    font-size: 19px;
+                }
+                header small,
+                .index {
+                    font-size: 11px;
+                }
+                .stage {
+                    aspect-ratio: 1.75;
+                }
+                .status {
+                    top: 8px;
+                    left: 9px;
+                    font-size: 11px;
+                    padding: 2px 7px;
+                }
+                .controls {
+                    flex-wrap: wrap;
+                    gap: 7px;
+                }
+                .controls #time {
+                    display: none;
+                }
+                .speed button {
+                    min-width: 32px;
+                    font-size: 12px;
+                    min-height: 32px;
+                }
+                .roster {
+                    grid-template-columns: repeat(5, minmax(0, 1fr));
+                    gap: 6px;
+                    margin-top: 9px;
+                }
+                .roster button {
+                    font-size: 12px;
+                    padding: 5px 0;
+                }
+                .roster canvas {
+                    max-width: 100%;
+                    height: auto;
+                }
+                .details {
+                    padding: 10px 12px 12px;
+                }
+                .description {
+                    margin: 9px 0 0;
+                    min-height: 45px;
+                    font-size: 13px;
+                    gap: 0 8px;
+                    display: block;
+                }
+                .description span {
+                    font-size: 13px;
+                }
+                .description strong {
+                    font-size: 14px;
+                    margin-right: 8px;
+                }
+                .modes button {
+                    padding: 5px 6px;
+                    min-width: 65px;
+                }
+                .tabs button {
+                    font-size: 14px;
+                    min-height: 33px;
+                }
+                footer {
+                    font-size: 12px;
+                    text-align: center;
+                }
+            }
+            @media (max-width: 450px) {
+                .roster {
+                    grid-template-columns: repeat(4, minmax(0, 1fr));
+                }
+                .modes button {
+                    min-width: 28%;
+                }
+                .controls {
+                    gap: 5px;
+                }
+                .transport button {
+                    padding: 4px 6px;
+                }
+                .transport button svg {
+                    width: 15px;
+                }
+                .speed button {
+                    padding: 5px 4px;
+                }
+                header small {
+                    display: none;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <header>
+                <div class="brand">
+                    <div class="logo">无限冲锋<span>!</span></div>
+                    <h1>动作预览</h1>
+                </div>
+                <small>20 种单位</small>
+            </header>
+            <div class="layout">
+                <aside>
+                    <nav class="tabs" aria-label="单位分类"></nav>
+                    <div class="roster"></div>
+                </aside>
+                <section class="panel" aria-label="动作与技能">
+                    <div class="title">
+                        <h2></h2>
+                        <span class="family"></span><span class="index"></span>
+                    </div>
+                    <div class="stage"><canvas id="scene"></canvas><span class="status">载入中</span></div>
+                    <div class="controls">
+                        <div class="transport">
+                            <button id="prev" title="上一帧" aria-label="上一帧">
+                                <svg viewBox="0 0 24 24"><path d="M4 4h3v16H4zm15 0v16L8 12Z" /></svg>
+                            </button>
+                            <button id="play" aria-label="暂停">
+                                <svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4Z" /></svg>
+                            </button>
+                            <button id="next" title="下一帧" aria-label="下一帧">
+                                <svg viewBox="0 0 24 24"><path d="M17 4h3v16h-3zM5 4l11 8L5 20Z" /></svg>
+                            </button>
+                        </div>
+                        <input type="range" value="0" min="0" max="39" step="1" aria-label="动作进度" />
+                        <span id="time"></span>
+                        <div class="speed" aria-label="播放速度"></div>
+                    </div>
+                    <div class="details">
+                        <div class="modes" aria-label="选择动作"></div>
+                        <p class="description"><strong></strong><span></span></p>
+                    </div>
+                </section>
+            </div>
+            <footer>演示使用独立测试场景，游戏存档不受影响。</footer>
+        </main>
+        <script src="motion-data.js"></script>
+
+        <script>
+            if (typeof motionData === 'undefined') {
+                document.querySelector('.status').textContent = '请将 motion-data.js 和预览页放在同一目录';
+                throw new Error('Missing motion-data.js');
+            }
+            const { fps, cast, regions, draws } = motionData;
+            const $ = selector => document.querySelector(selector);
+            const canvas = $('#scene'),
+                progress = $('input'),
+                play = $('#play');
+            const images = {},
+                tinted = new Map(),
+                poses = new Map();
+            let ink = {};
+            const groups = ['兵种', '怪物', '采集'];
+            const labels = {
+                idle: '待机',
+                move: '移动',
+                attack: '攻击',
+                hurt: '受击与倒地',
+                work: '采集',
+                0: '普攻',
+                10: 'Lv.10',
+                30: 'Lv.30',
+                50: 'Lv.50',
+            };
+            const captions = {
+                idle: '静止时循环播放，观察呼吸、装甲和待机姿势。',
+                move: '步伐、履带与振翅随实际行进距离变化。',
+                attack: '接近基地后攻击，命中时显示对应的打击特效。',
+                hurt: '先受到一次非致命伤害，再受到致命伤害。',
+                work: '战斗中雇佣后，采集车会在雇佣列表持续作业。',
+                0: '未解锁技能时的基础攻击。',
+            };
+            let actor,
+                clip,
+                action = 'move',
+                index = 0,
+                rate = 1,
+                playing = true,
+                elapsed = 0,
+                last = 0;
+            async function loadImage(file) {
+                const img = new Image();
+                img.src = '../../assets/resources/' + file;
+                await img.decode();
+                images[file.split('.')[0]] = img;
+            }
+            async function loadArt() {
+                if (!window.DecompressionStream) return;
+                const compressed = Uint8Array.from(atob(motionData.vectors), c => c.charCodeAt(0));
+                const stream = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip'));
+                ink = await new Response(stream).json();
+            }
+            // Only decode enlarged vector poses used by the selected action.
+            async function prepareArt(selected) {
+                if (selected !== clip) return;
+                const ids = new Set(selected.frames.flat().map(n => draws[n][0]));
+                for (const id of poses.keys()) if (!ids.has(id)) poses.delete(id);
+                await Promise.all(
+                    Array.from(ids, async id => {
+                        if (!ink[id] || poses.has(id)) return;
+                        const img = new Image();
+                        const url = URL.createObjectURL(new Blob([ink[id]], { type: 'image/svg+xml' }));
+                        try {
+                            img.src = url;
+                            await img.decode();
+                            if (selected === clip) poses.set(id, img);
+                        } finally {
+                            URL.revokeObjectURL(url);
+                        }
+                    })
+                );
+                if (clip === selected) {
+                    tinted.clear();
+                    showFrame(index);
+                }
+            }
+            function sprite(ctx, id, tint, width, height) {
+                const [sheet, x, y, w, h] = regions[id];
+                const vector = poses.get(id);
+                if (tint === undefined) {
+                    if (vector) ctx.drawImage(vector, -width / 2, -height / 2, width, height);
+                    else ctx.drawImage(images[sheet], x, y, w, h, -width / 2, -height / 2, width, height);
+                    return;
+                }
+                const key = id + '-' + tint;
+                if (!tinted.has(key)) {
+                    const tile = document.createElement('canvas');
+                    tile.width = vector ? vector.width : w;
+                    tile.height = vector ? vector.height : h;
+                    const t = tile.getContext('2d');
+                    const draw = () =>
+                        vector ? t.drawImage(vector, 0, 0) : t.drawImage(images[sheet], x, y, w, h, 0, 0, w, h);
+                    draw();
+                    t.globalCompositeOperation = 'multiply';
+                    t.fillStyle = '#' + tint.toString(16).padStart(6, '0');
+                    t.fillRect(0, 0, tile.width, tile.height);
+                    t.globalCompositeOperation = 'destination-in';
+                    draw();
+                    tinted.set(key, tile);
+                }
+                ctx.drawImage(tinted.get(key), -width / 2, -height / 2, width, height);
+            }
+            let laps = 0;
+            function paint(canvas, clip, frame, cycles = 0) {
+                const ctx = canvas.getContext('2d'),
+                    { width: w, height: h } = canvas;
+                const scale = w / clip.span,
+                    terrain = images.basin;
+                const zoom = clip.speed ? 2.7 : 1.32;
+                const groundW = zoom * w,
+                    groundH = (groundW * terrain.height) / terrain.width;
+                ctx.save();
+                ctx.imageSmoothingQuality = 'high';
+                const y = h / 2 - groundH * 0.538;
+                if (clip.speed) {
+                    const distance = (((cycles * clip.frames.length + frame) * clip.speed) / fps) * scale;
+                    const tile = Math.round(groundW * 0.62);
+                    const left = -Math.round(((distance + 0.22 * tile) % (tile * 2) + tile * 2) % (tile * 2));
+                    for (let n = 0; n < 3; n++) {
+                        ctx.save();
+                        ctx.translate(left + tile * (n + (n % 2)), 0);
+                        if (n % 2) ctx.scale(-1, 1);
+                        ctx.drawImage(
+                            terrain,
+                            terrain.width * 0.19,
+                            0,
+                            terrain.width * 0.62,
+                            terrain.height,
+                            0,
+                            y,
+                            tile,
+                            groundH
+                        );
+                        ctx.restore();
+                    }
+                } else ctx.drawImage(terrain, (w - groundW) / 2, y, groundW, groundH);
+                ctx.translate(w / 2, h / 2);
+                ctx.scale(scale, scale);
+                for (const n of clip.frames[frame]) {
+                    const [id, x, y, sw, sh, angle = 0, alpha = 255, rgb] = draws[n];
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.rotate((-angle * Math.PI) / 180);
+                    ctx.scale(Math.sign(sw), Math.sign(sh));
+                    ctx.globalAlpha = alpha / 255;
+                    sprite(ctx, id, rgb, Math.abs(sw), Math.abs(sh));
+                    ctx.restore();
+                }
+                ctx.restore();
+            }
+            function button(parent, title, callback, active) {
+                const b = document.createElement('button');
+                b.textContent = title;
+                b.onclick = callback;
+                b.setAttribute('aria-pressed', active);
+                parent.append(b);
+                return b;
+            }
+            function select(parent, selected) {
+                for (const b of parent.children) b.setAttribute('aria-pressed', b === selected);
+            }
+            function groupOf(a) {
+                return a.skills ? 0 : a.clips.work ? 2 : 1;
+            }
+            function showGroup(group, unit) {
+                const roster = $('.roster'),
+                    units = cast.filter(a => groupOf(a) === group);
+                select($('.tabs'), $('.tabs').children[group]);
+                roster.replaceChildren();
+                for (const a of units) {
+                    const item = button(roster, a.title, () => chooseActor(a), false);
+                    const icon = document.createElement('canvas');
+                    icon.width = 146;
+                    icon.height = 110;
+                    const ctx = icon.getContext('2d'),
+                        [, , , w, h] = regions[a.thumb];
+                    const scale = Math.min(142 / w, 106 / h);
+                    ctx.translate(73, 55);
+                    sprite(ctx, a.thumb, undefined, w * scale, h * scale);
+                    item.prepend(icon);
+                }
+                chooseActor(unit ?? units[0]);
+            }
+            function chooseActor(unit) {
+                actor = unit;
+                const group = cast.filter(a => groupOf(a) === groupOf(unit));
+                const n = group.indexOf(unit);
+                select($('.roster'), $('.roster').children[n]);
+                $('h2').textContent = actor.title;
+                $('.family').textContent = actor.family;
+                $('.index').textContent =
+                    String(n + 1).padStart(2, '0') + ' / ' + String(group.length).padStart(2, '0');
+                const modes = $('.modes');
+                modes.replaceChildren();
+                for (const key of ['idle', 'move', '0', '10', '30', '50', 'attack', 'hurt', 'trait', 'work']) {
+                    if (!actor.clips[key]) continue;
+                    const b = button(modes, labels[key] ?? actor.trait.name, () => chooseAction(key), false);
+                    b.dataset.key = key;
+                }
+                chooseAction(actor.clips[action] ? action : actor.clips.work ? 'work' : 'move');
+            }
+            function chooseAction(key) {
+                action = key;
+                clip = actor.clips[key];
+                select($('.modes'), $('.modes').querySelector('[data-key="' + key + '"]'));
+                const skill = key === 'trait' ? actor.trait : actor.skills?.find(s => s.level === Number(key));
+                $('.status').textContent =
+                    skill && key !== 'trait' ? labels[key] + ' · ' + skill.name : (skill?.name ?? labels[key]);
+                $('.description strong').textContent = skill?.name ?? labels[key];
+                $('.description span').textContent = skill?.effect ?? captions[key];
+                progress.max = clip.frames.length - 1;
+                elapsed = 0;
+                laps = 0;
+                showFrame(0);
+                const selected = clip;
+                queueMicrotask(() => prepareArt(selected));
+            }
+            function showFrame(frame) {
+                if (!clip) return;
+                const length = clip.frames.length;
+                index = (frame + length) % length;
+                paint(canvas, clip, index, laps);
+                progress.value = index;
+                $('#time').textContent = String(index + 1).padStart(2, '0') + ' / ' + length;
+            }
+            function setPlay(on) {
+                playing = on;
+                elapsed = 0;
+                play.title = on ? '暂停' : '播放';
+                play.setAttribute('aria-label', play.title);
+                $('#play path').setAttribute('d', on ? 'M6 4h4v16H6zm8 0h4v16h-4Z' : 'M6 3l14 9-14 9Z');
+            }
+            function seek(frame) {
+                setPlay(false);
+                if (frame >= clip.frames.length) laps++;
+                if (frame < 0) laps--;
+                showFrame(frame);
+            }
+            function resize() {
+                const dpr = Math.min(2, devicePixelRatio);
+                canvas.width = Math.round(canvas.clientWidth * dpr);
+                canvas.height = Math.round(canvas.clientHeight * dpr);
+                showFrame(index);
+            }
+            function tick(now) {
+                if (playing) {
+                    elapsed += (Math.min(100, now - last) * rate * fps) / 1000;
+                    const count = Math.floor(elapsed);
+                    if (count) {
+                        elapsed -= count;
+                        if (index + count >= clip.frames.length) laps++;
+                        showFrame(index + count);
+                    }
+                }
+                last = now;
+                requestAnimationFrame(tick);
+            }
+            async function start() {
+                const files = [...new Set(regions.map(r => r[0] + '.png')), 'basin.jpg'];
+                await Promise.all([...files.map(loadImage), loadArt()]);
+                $('header small').textContent = cast.length + ' 种单位';
+                groups.forEach((name, i) => button($('.tabs'), name, () => showGroup(i), i === 0));
+                for (const value of [0.25, 0.5, 1]) {
+                    const b = button(
+                        $('.speed'),
+                        value + '×',
+                        () => {
+                            rate = value;
+                            select($('.speed'), b);
+                        },
+                        value === rate
+                    );
+                }
+                play.onclick = () => setPlay(!playing);
+                $('#prev').onclick = () => seek(index - 1);
+                $('#next').onclick = () => seek(index + 1);
+                progress.oninput = () => seek(+progress.value);
+                document.addEventListener('keydown', e => {
+                    if (e.altKey || e.ctrlKey || e.metaKey || e.target === progress) return;
+                    if (e.code === 'Space' && !e.target.closest('button')) setPlay(!playing);
+                    else if (e.key === 'ArrowLeft') seek(index - 1);
+                    else if (e.key === 'ArrowRight') seek(index + 1);
+                    else return;
+                    e.preventDefault();
+                });
+                new ResizeObserver(resize).observe(canvas);
+                resize();
+                setPlay(!matchMedia('(prefers-reduced-motion: reduce)').matches);
+                const openScene = () => {
+                    const [who, what] = location.hash.slice(1).split('/');
+                    const unit = cast.find(a => a.key === who) ?? cast[0];
+                    action = Object.hasOwn(unit.clips, what) ? what : 'move';
+                    showGroup(groupOf(unit), unit);
+                };
+                window.addEventListener('hashchange', openScene);
+                openScene();
+                last = performance.now();
+                requestAnimationFrame(tick);
+            }
+            start().catch(e => {
+                $('.status').textContent = '请保留项目目录和原始图集后重新打开';
+                console.error(e);
+            });
+        </script>
+    </body>
+</html>

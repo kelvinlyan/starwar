@@ -1,0 +1,15 @@
+{
+  "startScene": "679182fc-27a5-4885-bd49-ec3be1507f20",
+  "md5Cache": false,
+  "name": "cute",
+  "platform": "web-mobile",
+  "mainBundleCompressionType": "merge_dep",
+  "outputName": "web-mobile",
+  "packages": {
+    "web-mobile": {
+      "__version__": "1.0.0",
+      "embedWebDebugger": false
+    }
+  },
+  "debug": false
+}

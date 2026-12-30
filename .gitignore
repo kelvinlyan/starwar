@@ -1,0 +1,8 @@
+node_modules/
+library/
+temp/
+local/
+logs/
+build/
+profiles/
+.DS_Store

@@ -1,0 +1,27 @@
+{
+  "name": "cute",
+  "displayName": "cute · 无限冲锋",
+  "uuid": "bb92a0a6-8f36-4827-b035-0fcd39931651",
+  "creator": {
+    "version": "3.8.8"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "check:art": "node tools/check-art.cjs",
+    "check:motion": "node --test tools/check-motion.cjs",
+    "preview:motion": "node tools/preview-motion.cjs",
+    "check:skills": "node --test tools/check-skills.cjs",
+    "check:game": "node --test tools/check-progression.cjs",
+    "check:campaign": "node tools/check-campaign.cjs",
+    "check:journey": "node tools/check-journey.cjs",
+    "test": "npm run typecheck && npm run check:art && npm run check:motion && npm run check:skills && npm run check:game && npm run check:campaign && npm run check:journey",
+    "art": "node tools/art/pack.cjs && npm run check:art && npm run preview:motion",
+    "art:motion": "node tools/art/motion.cjs && npm run check:art && npm run preview:motion",
+    "start": "node tools/serve.cjs"
+  },
+  "devDependencies": {
+    "@cocos/creator-types": "3.8.8",
+    "sharp": "0.34.5",
+    "typescript": "5.5.4"
+  }
+}
