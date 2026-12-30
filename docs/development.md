@@ -32,7 +32,7 @@
 3. `BattleScreen.mount` 用 `Defense.setMapBounds` 设置敌人进场的地图边界。`BattleScreen.update` 将帧时长、交战区尺寸和倍速分别传给 `Defense.advance`，由它按倍速累计模拟时间，以 1/60 秒固定步长调用 `step`。`roundRemaining` 控制回合，`timer` 控制出怪。
 4. 每逢第 10、20、30 等回合，计时结束并清场后由 `completeWave` 抽取情报，最终回合直接结算。`eventRemaining` 按实际时间覆盖淡入、3 秒倒计时和淡出。期间部队移动、采集、维修和技能冷却按战斗倍速推进，弹窗关闭后再出下一波敌人。手动点开情报详情时，`eventOpen` 暂停模拟。
 5. `BattleScreen.collectObjective` 检查任务是否达标，自动调用 `claimObjective`。`Outpost.recordBattleProgress` 按增量更新每日进度、累计回合和最高回合。
-6. 失守时，`updateDefeat` 先调用 `settle` 入账并缓存结果，再用敌人副本播放约 3.25 秒的动画。`showResults` 复用缓存，通关或放弃时直接结算。`Outpost.startBattle` 提供的 `claimGoldBonus` 和 `home` 回调分别处理额外金币和返回首页。
+6. 失守或在暂停页点「放弃」时，`updateDefeat` 先调用 `settle` 入账并缓存结果，再用敌人副本播放约 3.25 秒的动画。`showResults` 复用缓存。通关时直接结算。`Outpost.startBattle` 提供的 `claimGoldBonus` 和 `home` 回调分别处理额外金币和返回首页。
 
 ## 存档与兼容
 

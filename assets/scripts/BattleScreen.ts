@@ -150,7 +150,7 @@ export class BattleScreen {
         const canPurchase = this.canPurchase;
         if (!canPurchase) this.purchaseHold.cancel();
         this.opening?.update(dt, canPurchase);
-        if (this.results || this.withdrawn || this.eventOpen || this.supplyAd?.activeInHierarchy) return;
+        if (this.results || this.eventOpen || this.supplyAd?.activeInHierarchy) return;
         if (this.defeat) {
             this.updateDefeat(dt);
             return;
@@ -540,7 +540,7 @@ export class BattleScreen {
         if (this.results || (!model.finished && !this.withdrawn)) return;
         this.purchaseHold.cancel();
         this.closeDetails();
-        if (model.lost && !this.withdrawn) this.updateDefeat(0);
+        if (model.lost || this.withdrawn) this.updateDefeat(0);
         else this.showResults();
     }
 
@@ -595,8 +595,8 @@ export class BattleScreen {
         ui.dialogTitle(root, '战斗结算', 22, y, 496);
         ui.panel(root, 'card', 36, y + 74, 468, 218);
         ui.panel(root, 'slot', 52, y + 90, 436, 186, '#ffffffde');
-        const outcome = this.withdrawn ? '主动撤退' : model.won ? '防守成功' : '基地失守';
-        label(root, outcome, 72, y + 116, 165, 16, this.withdrawn ? MUTED : model.won ? MINT : RED, false, true);
+        const won = model.won && !this.withdrawn;
+        label(root, won ? '防守成功' : '基地失守', 72, y + 116, 165, 16, won ? MINT : RED, false, true);
         label(root, '最高回合 ' + Math.max(this.actions.bestWave(), cleared), 391, y + 116, 154, 16, AMBER, true, true);
         label(root, '守住回合', 270, y + 149, 152, 20, BLUE, true, true);
         label(root, String(cleared), 270, y + 212, 318, 73, INK, true, true);
