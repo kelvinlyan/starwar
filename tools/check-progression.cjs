@@ -326,8 +326,14 @@ test('Battle research unlocks oil and camp branches at the required base levels 
     assert.ok(game.researchOptions.includes('airCamp'));
 
     game.ore = 535;
-    screen.purchase('oilUnlock');
+    game.oil = 17;
+    assert.ok(screen.purchase('oilUnlock'));
     assert.equal(game.oilUnlocked, true);
+    assert.equal(game.oil, 117);
+    assert.equal(game.ore, 435);
+    assert.equal(screen.purchase('oilUnlock'), false);
+    assert.equal(game.oil, 117);
+    assert.equal(game.ore, 435);
     assert.ok(game.researchOptions.includes('waveOil'));
     assert.equal(game.gate('driller'), '');
     for (const [camp, unit, ...research] of [

@@ -68,6 +68,7 @@ const enemyEntryInset = 18;
 const enemySpawnMargin = 12;
 const initialOre = 100;
 const initialOil = 0;
+const oilUnlockReward = 100;
 const initialHp = 10;
 const reinforcementHp = 7;
 const tutorialSeconds = openingSeconds - 2;
@@ -628,7 +629,7 @@ export class Defense {
             case 'waveOre': case 'waveOil': return String(this.baseResearchGain(key));
             case 'waveGold': return String(this.goldPerWave);
             case 'waveBlueprintChance': case 'waveChipChance': case 'waveDiamondChance': return `${this.settlementLevel(key)}%`;
-            case 'oilUnlock': return '开放石油收入、油车和每回合石油研究';
+            case 'oilUnlock': return `立即获得 ${oilUnlockReward} 石油，开放石油收入、油车和每回合石油研究`;
             case 'barracks': return '开放陆战攻击力、攻速与科技研究';
             case 'infantryTech': return '解锁焚烧兵';
             case 'tankCamp': return '开放装甲招募与研究';
@@ -985,6 +986,7 @@ export class Defense {
         this.ore -= ore;
         this.oil -= oil;
         this.levels[key] += steps;
+        if (this.inBattle && key === 'oilUnlock') this.addIncome(0, oilUnlockReward);
         if (key === 'armor') this.hp += (this.inBattle ? baseResearchGains.armor.battle : baseResearchGains.armor.permanent) * steps;
         if (troop) {
             const exempt = this.waveEvent === 'freePopulation' && this.random() < eventChance;
