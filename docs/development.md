@@ -53,6 +53,9 @@
 | `achievements`、`passClaims` | 成就和通行证领取记录。通行证免费与广告分开记录 |
 | `offlineTime`、`offlineCredit`、`offlinePendingCredit`、`lastActiveAt` | 离线累计时长、累计收益、其中未满 30 分钟的收益和上次活动时间。领取时保留未满一档的时间与收益 |
 | `preferences` | 背景音乐、游戏音效、伤害数字开关 |
+| `openingPending` | 新档首次雇佣机枪兵前为真，重启仍从月背哨站通讯开始。雇佣成功立即清除标记，旧档缺少字段时直接进首页 |
+| `lesson` | 首战结算后按顺序记录 `upgrade`、`retry`、`building`，局外购买进度取永久研究等级。点击建筑入口后清除，旧档缺少此字段时不触发 |
+| `recoveryPending` | 首次雇佣后为真。首战完成两项研究、购入矿车并扩容后清除，中途退出则下局补研究引导。旧档缺少字段时跳过 |
 
 `Defense.serialize` 也能描述战斗状态。客户端只把局外 `profile` 写入 `research`，重新启动后从主界面开新局。
 
@@ -90,7 +93,7 @@
 | `assets/resources/dispatches.jpg` | 升级、通行证、商店、任务横幅 |
 | [diamond.png](../assets/resources/diamond.png)、[wave-events.png](../assets/resources/wave-events.png) | 钻石图标和情报图集 |
 | [sentinels.png](../assets/resources/sentinels.png) | [哨兵](accessories.md)入口、装配和战场图标、场地与技能动画，共 68 张切片 |
-| `assets/resources/sfx/*.wav` | 10 段原声音效，24 kHz 单声道 PCM，包含雇佣、升级、火力、预警、受击和结算 |
+| `assets/resources/sfx/*.wav` | 24 kHz 单声道 PCM 音效。开场通讯交替播放 `radioDown` 和 `radioUp`，由 `Feedback` 统一控制 |
 | `assets/resources/music/*.wav` | 主界面和战斗各一段原创循环配乐 |
 
 `SpriteSheet.ts` 中的图集矩形以左上角为原点，前四项为 x、y、宽、高，兵种图集第五项为战场显示宽度。`Visuals.ts` 管理贴图加载和九宫格边距。启动图通过场景的 `launchArt` 属性加载，资源加载失败可点重试。音频由 `Feedback.ts` 独立加载，音乐和音效可分别开关。
@@ -124,7 +127,7 @@
 在 Creator 中预览时可按以下路径复核界面与交互。
 
 - 从首页打开简介，再打开改名框。连续点击弹窗外侧，先回简介，再回首页。检查输入框是否出现多余的默认文字。
-- 在战斗中查看 5 秒准备、首名机枪兵、局内升级、石油解锁和跨回合残敌。验证长按雇佣或研究、滑动取消、兵种详情期间战斗继续、切到后台暂停和音乐恢复。
+- 检查首战 3 秒和普通战斗 5 秒准备、首名机枪兵、局内升级、石油解锁和跨回合残敌。验证长按雇佣或研究、滑动取消、兵种详情期间战斗继续。切后台时停止推进并取消长按，返回后直接继续战斗并恢复音乐，保留手动暂停状态。
 - 核对基地详情和研究列表时，以 `Defense.waveSupplyResearchUnlocked` 的 Lv.3 门槛为准。`Outpost.ts` 中的 `buildingEffects.base` 文案尚未同步。
 - 分别用 1×、2×、3×、5× 通过第 10 回合。检查情报在战场中央淡入，倒计时显示「3」「2」「1」，关闭后进入第 11 回合。缩放或平移战场后再次检查，弹窗开关时应保持玩家视角。
 - 分别在零回合和完成一个回合后放弃，核对确认、翻倍、回首页、奖励弹窗和钱包变化。改变窗口尺寸后检查是否重复入账。

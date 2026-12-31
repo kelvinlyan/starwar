@@ -107,7 +107,9 @@ checkMeta(path.join(folder, 'music'), 'directory');
 const audio = new Set();
 const { Feedback } = gameLoader({ resources: { load: key => audio.add(key) } })('./Feedback');
 new Feedback().load({ addComponent: () => ({}) });
-assert.equal([...audio].filter(key => key.startsWith('sfx/')).length, 10);
+const sounds = [...audio].filter(key => key.startsWith('sfx/'));
+assert.deepEqual(sounds.map(key => key.slice(4) + '.wav').sort(),
+    fs.readdirSync(path.join(folder, 'sfx')).filter(file => file.endsWith('.wav')).sort());
 assert.deepEqual([...audio].filter(key => !key.startsWith('sfx/')).sort(), ['music/battle', 'music/home']);
 for (const cue of audio) {
     const music = cue.startsWith('music/');
@@ -132,4 +134,4 @@ for (const cue of audio) {
     for (let i = 44; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)));
     assert(peak > 500 && peak < 32767, 'Silent or clipped cue: ' + cue);
 }
-console.log('Verified script metadata, 10 in-game sound effects and 2 background music loops.');
+console.log(`Verified script metadata, ${sounds.length} in-game sound effects and 2 background music loops.`);

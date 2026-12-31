@@ -4,13 +4,14 @@ import { AMBER, amount, ArtKey, BLUE, button, ButtonAction, ButtonHold, ButtonSk
 
 export type Tab = 'research' | 'recruit';
 type UnitRow = {
-    key: SoldierKind; count: Label; stats: RichText; coin: Sprite; price: Label; face: Sprite;
+    key: SoldierKind; hit: Node; count: Label; stats: RichText; coin: Sprite; price: Label; face: Sprite;
 };
 type ResearchRow = {
-    key: Upgrade; title: Label; value: Label; face: Sprite; price: Label; oilPrice: Label;
+    key: Upgrade; title: Label; value: Label; hit: Node; face: Sprite; price: Label; oilPrice: Label;
     ore: Sprite; oil: Sprite; state?: string;
 };
 type RecruitRow = {
+    root: Node; y: number;
     key: Upgrade; title: Label; detail: Label; icon: Sprite; income?: Sprite;
     hit: Node; face: Sprite; price: Label; oilPrice: Label; ore: Sprite; oil: Sprite; state?: string;
 };
@@ -134,7 +135,7 @@ export class UpgradeList {
         const price = label(root, '', bx + priceWidth / 2 + 11, center - 1, 86, 17, INK, true, true);
         const left = bx - 4, top = by - 4;
         const right = bx + priceWidth + 4, bottom = by + permanentPriceHeight + 4;
-        button(root, '升级' + name, left, top, right - left, bottom - top, purchase, face, this.hold);
+        const hit = button(root, '升级' + name, left, top, right - left, bottom - top, purchase, face, this.hold);
         if (inspect) {
             const open = () => inspect(key);
             const inspectTitle = '查看' + name + '详情';
@@ -143,7 +144,7 @@ export class UpgradeList {
             button(root, inspectTitle, left, 0, right - left, top, open);
             button(root, inspectTitle, left, bottom, right - left, h - bottom, open);
         }
-        this.unitRows.push({ key, count, stats, coin, price, face });
+        this.unitRows.push({ key, hit, count, stats, coin, price, face });
     }
 
     private addResearchRow(parent: Node, key: Upgrade, x: number, y: number, w: number, h: number, purchase: ButtonAction) {
@@ -163,8 +164,8 @@ export class UpgradeList {
         const oil = ui.icon(root, 'oil', bx + 17, h / 2, 17);
         const price = label(root, '', bx + 51, h / 2, 58, 16, INK, true, true);
         const oilPrice = label(root, '', bx + 51, h / 2 + 11, 58, 16, INK, true, true);
-        button(root, '购买' + name, bx - 3, by - 3, researchPriceWidth + 6, researchPriceHeight + 6, purchase, face, this.hold);
-        this.researchRows.push({ key, title, value, face, price, oilPrice, ore, oil });
+        const hit = button(root, '购买' + name, bx - 3, by - 3, researchPriceWidth + 6, researchPriceHeight + 6, purchase, face, this.hold);
+        this.researchRows.push({ key, title, value, hit, face, price, oilPrice, ore, oil });
     }
 
     private addIcon(root: Node, key: Upgrade, x: number, y: number, size: number) {
@@ -203,11 +204,23 @@ export class UpgradeList {
         const oilPrice = label(root, '', bx + 64, cy + 11, 68, 16, INK, true, true);
         if (soldier && inspect) button(root, '查看' + name + '详情', 0, 0, bx - 6, h, () => inspect(key), icon);
         const hit = button(root, capacity ? '扩充人口' : '雇佣' + name, bx - 3, by - 3, recruitPriceWidth + 6, recruitPriceHeight + 6, purchase, face, this.hold);
-        this.recruitRows.push({ key, title, detail, icon, income, hit, face, price, oilPrice, ore, oil });
+        this.recruitRows.push({ root, y, key, title, detail, icon, income, hit, face, price, oilPrice, ore, oil });
     }
 
-    recruitButton(key: SoldierKind) {
-        return this.recruitRows.find(row => row.key === key)?.hit;
+    private rifleOnly = false;
+    showRifleOnly(only: boolean, limitHiring: boolean) {
+        this.rifleOnly = only && limitHiring;
+        for (const row of this.recruitRows) {
+            const { root } = row;
+            root.active = !only || row.key === 'rifle';
+            root.setPosition(root.position.x, -(only ? this.recruitRows[0].y : row.y));
+        }
+    }
+
+    purchaseButton(key: Upgrade) {
+        const row = this.researchRows.find(row => row.key === key) ?? this.recruitRows.find(row => row.key === key)
+            ?? this.unitRows.find(row => row.key === key);
+        return row && { hit: row.hit, face: row.face };
     }
 
     refresh() {
@@ -247,7 +260,7 @@ export class UpgradeList {
             const cycle = Math.floor(model.time * 8) % 8;
             row.icon.spriteFrame = this.ui.frame(`work_${key}_${cycle}`);
         }
-        const enabled = !model.blockage(key);
+        const enabled = !(this.rifleOnly && key === 'rifle' && count > 0) && !model.blockage(key);
         const state = [count, rate, stats?.damage, ore, oil, gate, enabled, model.capacity].join('|');
         if (row.state === state) return;
         row.state = state;

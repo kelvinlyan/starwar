@@ -69,7 +69,8 @@ const enemySpawnMargin = 12;
 const initialOre = 100;
 const initialOil = 0;
 const initialHp = 10;
-const initialRepair = 1;
+const reinforcementHp = 7;
+const tutorialSeconds = openingSeconds - 2;
 const baseResearchGains = {
     armor: { permanent: 3, battle: 2 },
     repair: { permanent: 0.3, battle: 0.2 },
@@ -98,13 +99,14 @@ const waveEventKinds = Object.keys(waveEvents) as WaveEvent[];
 type AdRewardNode = {
     kind: 'ore' | 'capacity';
     amount: number;
-    clearedWave: number;
+    wave: number;
     requiresFullPopulation?: boolean;
 };
 const adRewardNodes: readonly AdRewardNode[] = [
-    { kind: 'ore', amount: 180, clearedWave: 0 },
-    { kind: 'capacity', amount: 3, clearedWave: 1, requiresFullPopulation: true },
+    { kind: 'ore', amount: 500, wave: 0 },
+    { kind: 'capacity', amount: 3, wave: 10, requiresFullPopulation: true },
 ];
+const timedSupply: AdRewardNode = { kind: 'ore', amount: 2000, wave: 25 };
 type AdRewardProgress = { next: number; unlocked: boolean };
 const enemyDamageScale = 0.2;
 export const designWidth = 720;
@@ -197,7 +199,7 @@ export function isSoldierKind(key: Upgrade): key is SoldierKind {
 }
 
 export const upgrades: Record<Upgrade, { title: string; cost: Cost; secondCost?: Cost; growth?: number; increase?: Cost }> = {
-    capacity: { title: '购买人口', cost: { ore: 200, oil: 0 }, increase: { ore: 250, oil: 0 } },
+    capacity: { title: '购买人口', cost: { ore: 100, oil: 0 }, increase: { ore: 250, oil: 0 } },
     miner: { title: '矿车', cost: { ore: 75, oil: 0 }, increase: { ore: 185, oil: 0 } },
     driller: { title: '油车', cost: { ore: 70, oil: 65 }, increase: { ore: 195, oil: 185 } },
     rifle: { title: '陆战队 1 · 机枪兵', cost: { ore: 25, oil: 0 }, increase: { ore: 75, oil: 0 } },
@@ -293,12 +295,13 @@ type Save = SaveProgress & {
     roundRemaining?: number; eventCountdown?: number; eventRemaining?: number; waveFlyers?: boolean;
     adRewards?: { openingClaimed: boolean; populationClaimed: boolean };
     adRewardProgress?: AdRewardProgress;
+    supplySeconds?: number;
     settlementBonus?: SettlementBonus;
     archives?: { levels: ArchiveLevels; rescueUntil: number; damagedThisWave: boolean };
 };
 
 const initialLevels: Levels = {
-    capacity: 0, miner: 0, driller: 0, rifle: 1, heavy: 0, elite: 0, tank: 0, carrier: 0,
+    capacity: 0, miner: 0, driller: 0, rifle: 0, heavy: 0, elite: 0, tank: 0, carrier: 0,
     base: 1, infantryTech: 0, mechanicalTech: 0, flightTech: 0, carrierTech: 0,
     armor: 0, repair: 0, damage: 0, rate: 0, waveOre: 0, waveOil: 0, oilUnlock: 0, barracks: 0,
     waveGold: 0, waveBlueprintChance: 0, waveChipChance: 0, waveDiamondChance: 0,
@@ -342,7 +345,21 @@ function objectiveTarget(index: number) {
     return 25 * (index + 1) * (index + 2) / 2;
 }
 
+export const populationShortage = '人口不足，请升级人口上限！';
+
 export class Defense {
+    private tutorial = false;
+
+    static firstBattle() {
+        // Seed 31 leaves 2/10 HP after the guided hire.
+        let seed = 31;
+        const game = new Defense(() => ((seed = seed * 16807 % 2147483647) - 1) / 2147483646);
+        game.tutorial = true;
+        game.ore = 25;
+        game.mission = { kind: 'kills', goal: 25, progress: 0, cooldown: 0 };
+        game.roundRemaining = tutorialSeconds;
+        return game;
+    }
     levels = { ...initialLevels };
     unitUpgrades: Partial<Record<SoldierKind, number>> = {};
     combat = new UnitCombat(this, rangeUnit);
@@ -415,7 +432,7 @@ export class Defense {
             this.levels.miner + this.levels.driller);
     }
     get capacity() {
-        let capacity = 3 + this.levels.capacity * 5;
+        let capacity = 2 + this.levels.capacity * 5;
         for (let i = 0; i < this.adRewardProgress.next; i++) {
             const reward = adRewardNodes[i];
             if (reward.kind === 'capacity') capacity += reward.amount;
@@ -424,15 +441,26 @@ export class Defense {
     }
 
     get adReward() {
-        if (this.finished) return undefined;
+        if (this.tutorial || this.finished) return undefined;
         const node = adRewardNodes[this.adRewardProgress.next];
         if (!node) return undefined;
-        const eligible = this.clearedWaves >= node.clearedWave
+        const eligible = this.wave >= node.wave
             && (!node.requiresFullPopulation || this.population >= this.capacity);
         return this.adRewardProgress.unlocked || eligible ? node : undefined;
     }
 
-    claimAdReward() {
+    supplySeconds = 0;
+    get timedAdReward() {
+        return !this.tutorial && !this.finished && this.supplySeconds > 0 ? timedSupply : undefined;
+    }
+
+    claimAdReward(timed = false) {
+        if (timed) {
+            if (!this.timedAdReward) return undefined;
+            this.supplySeconds = 0;
+            this.addIncome(timedSupply.amount, 0);
+            return timedSupply;
+        }
         const reward = this.adReward;
         if (!reward) return undefined;
         this.adRewardProgress = { next: this.adRewardProgress.next + 1, unlocked: false };
@@ -478,7 +506,8 @@ export class Defense {
         return inherited * gain.permanent + (level - inherited) * gain.battle;
     }
     get maxHp() { return initialHp + this.baseResearchGain('armor'); }
-    get repair() { return initialRepair + this.baseResearchGain('repair'); }
+    get repair() { return this.baseResearchGain('repair'); }
+    get needsReinforcement() { return this.hp <= reinforcementHp; }
     get lost() { return this.hp <= 0; }
     private get eventBoundary() { return this.wave > 0 && this.wave % eventInterval === 0; }
     private get waitingForClear() {
@@ -529,12 +558,17 @@ export class Defense {
             oil: this.oilUnlocked ? this.baseResearchGain('waveOil') : 0,
         };
     }
+    get minerLessonUnlocked() { return !this.tutorial || this.claimedObjectives > 0; }
+
     get objective() {
         const { kind, goal, progress, cooldown } = this.mission;
+        const index = this.claimedObjectives - Number(cooldown > 0);
+        const openingMission = this.tutorial && index === 0;
         return {
-            kind, label: objectiveTypes[kind].label, goal, progress, cooldown, cooldownLength: objectiveCooldown,
+            kind, goal, progress, cooldown, cooldownLength: objectiveCooldown,
+            label: openingMission ? `击杀${goal}个敌人` : objectiveTypes[kind].label,
             ready: !this.finished && cooldown === 0 && progress === goal,
-            ore: 75 + (this.claimedObjectives - Number(cooldown > 0)) * 35,
+            ore: openingMission ? 150 : 75 + index * 35,
         };
     }
 
@@ -576,7 +610,8 @@ export class Defense {
         this.advanceObjective('earnOil', oil);
     }
     get waveProgress() {
-        return 1 - this.roundRemaining / (this.wave === 0 ? openingSeconds : waveSeconds);
+        const preparation = this.tutorial ? tutorialSeconds : openingSeconds;
+        return 1 - this.roundRemaining / (this.wave === 0 ? preparation : waveSeconds);
     }
 
     description(key: Upgrade): string {
@@ -902,9 +937,8 @@ export class Defense {
         const { cost, secondCost, growth = 1, increase } = upgrades[key];
         const soldier = isSoldierKind(key);
         const copies = soldier ? this.squad.filter(unit => unit.kind === key && unit.copied).length : 0;
-        const startingRifles = key === 'rifle' ? initialLevels.rifle : 0;
         const inherited = this.inBattle ? this.battleResearchStart[key] ?? 0 : 0;
-        const level = Math.max(0, this.levels[key] - inherited - copies - startingRifles) + offset;
+        const level = Math.max(0, this.levels[key] - inherited - copies) + offset;
         if (secondCost && level >= 1) {
             const scale = growth ** (level - 1);
             return { ore: Math.round(secondCost.ore * scale), oil: Math.round(secondCost.oil * scale) };
@@ -930,7 +964,7 @@ export class Defense {
         const soldier = isSoldierKind(key);
         const population = soldier ? troops[key].population : key === 'miner' || key === 'driller' ? 1 : 0;
         if (population > 0 && this.population + population > this.capacity) {
-            return '人口已满，请升级人口上限';
+            return populationShortage;
         }
         const { ore, oil } = this.cost(key, quantity);
         if (!soldier && !this.oilUnlocked && this.normalCost(key).oil > 0) return '需要解锁石油';
@@ -1006,23 +1040,40 @@ export class Defense {
     }
 
     /** A speed change adds simulation steps, keeping targeting and timed skills on the same clock. */
-    advance(seconds: number, halfWidth: number, north: number, south: number, stopAtEventTransition = false, speed = 1) {
+    advance(seconds: number, halfWidth: number, north: number, south: number, stopAtTransition = false, speed = 1,
+        watchOpening = false) {
         const tick = 1 / 60;
         const realTick = tick / speed;
+        // Give the tutorial an exact frame at impact and at the first round boundary, even at 5×.
+        const watchReinforcement = watchOpening && this.levels.rifle === 0 && !this.needsReinforcement;
+        const watchFirstClear = watchOpening && this.clearedWaves === 0;
+        // Keep the opening playable through the repair lesson even if several bugs attack together.
+        const hpFloor = watchFirstClear ? (watchReinforcement ? reinforcementHp : 1) : 0;
         this.pendingTime += seconds * speed;
         while (this.pendingTime + 1e-9 >= tick && !this.finished) {
             this.pendingTime = Math.max(0, this.pendingTime - tick);
             const showingEvent = this.eventRemaining > 0;
-            this.step(tick, halfWidth, north, south, realTick);
-            if (stopAtEventTransition && showingEvent !== (this.eventRemaining > 0)) {
+            this.step(tick, halfWidth, north, south, realTick, hpFloor);
+            if ((stopAtTransition && showingEvent !== (this.eventRemaining > 0))
+                || (watchReinforcement && this.needsReinforcement) || (watchFirstClear && this.clearedWaves > 0)) {
                 this.pendingTime = 0;
                 break;
             }
         }
     }
 
-    step(dt: number, halfWidth: number, north: number, south: number, realDt = dt) {
+    step(dt: number, halfWidth: number, north: number, south: number, realDt = dt, hpFloor = 0) {
         if (this.finished) return;
+        // Use the 540 × 960 reference field through the first mining objective on every aspect ratio.
+        const firstMarch = this.tutorial && this.wave <= 7;
+        if (firstMarch) {
+            halfWidth = 270;
+            north = south = 248;
+        }
+        if (this.supplySeconds > 0) {
+            this.supplySeconds -= realDt;
+            if (this.supplySeconds < 1e-8) this.supplySeconds = 0;
+        }
         const betweenWaves = this.eventRemaining > 0;
         if (!betweenWaves && this.roundRemaining === 0 && !this.waitingForClear) this.startWave();
         this.time += dt;
@@ -1037,7 +1088,7 @@ export class Defense {
             this.remaining = this.forecast.count;
             this.timer = 0;
         }
-        const bounds = this.mapBounds;
+        const bounds = firstMarch ? { halfWidth: 540, north: 544, south: 496 } : this.mapBounds;
         this.spawnDueEnemies(bounds?.halfWidth ?? halfWidth, bounds?.north ?? north, bounds?.south ?? south);
         this.timer -= dt;
         this.combat.step(dt);
@@ -1077,7 +1128,7 @@ export class Defense {
             }
             const timeToContact = distance <= 31 ? 0 : (distance - 31) / speed;
             if (timeToContact < dt && !gear.stunned(enemy)) {
-                this.attackBase(enemy, dt - timeToContact);
+                this.attackBase(enemy, dt - timeToContact, hpFloor);
             }
         }
         // A delayed hit can score a kill in the same tick as the final attack on the base.
@@ -1127,9 +1178,15 @@ export class Defense {
 
     private startWave() {
         this.wave++;
+        if (!this.tutorial && this.wave === timedSupply.wave) this.supplySeconds = 10;
+        this.unlockAdReward();
         this.damagedThisWave = false;
         this.roundRemaining = waveSeconds;
         this.wavePlan = planWave(this.wave, this.canFieldAntiAir, this.waveEvent === 'enemyCount');
+        // A second defender joins after the mining lesson. Pair up the seventh wave only.
+        if (this.tutorial && this.wave === 7) {
+            this.wavePlan = { ...this.wavePlan, pack: 2, count: this.wavePlan.count * 2 };
+        }
         if (this.wave === 1 && this.dispatches > 0) return;
         this.remaining = this.wavePlan.count;
         this.timer = 0;
@@ -1192,11 +1249,11 @@ export class Defense {
         return enemy.damage * contactTime;
     }
 
-    private attackBase(enemy: Enemy, contactTime: number) {
+    private attackBase(enemy: Enemy, contactTime: number, hpFloor = 0) {
         const damage = this.contactDamage(enemy, contactTime);
         this.motion?.contact(enemy, enemy.wave ?? this.wave, this.time, contactTime);
         if (this.time < this.rescueUntil) return;
-        const lostHp = Math.min(this.hp, this.accessories.absorb(damage, enemy));
+        const lostHp = Math.min(Math.max(0, this.hp - hpFloor), this.accessories.absorb(damage, enemy));
         this.hp -= lostHp;
         this.damageTaken += lostHp;
         if (lostHp > 0) this.damagedThisWave = true;
@@ -1363,6 +1420,7 @@ export class Defense {
             ...(this.inBattle ? { oil, settlementBonus: this.settlementBonus, battleResearchStart: this.battleResearchStart,
                 archives: { levels: this.archiveLevels, rescueUntil: this.rescueUntil, damagedThisWave: this.damagedThisWave } } : {}),
             claimedObjectives, mission, waveEvent, freePurchases: [...freePurchases], adRewardProgress: this.adRewardProgress,
+            supplySeconds: this.supplySeconds,
             inBattle: this.inBattle, bonusWorkers: this.bonusWorkers,
             roundRemaining: this.roundRemaining, eventCountdown: this.eventCountdown, eventRemaining: this.eventRemaining,
             waveFlyers: this.wavePlan?.flyers };
@@ -1504,6 +1562,8 @@ export class Defense {
         // Older profiles could accidentally roll the battle's free-research event at home.
         this.freePurchases = new Set(inBattle ? freePurchases : []);
         this.purchaseBonus = '';
+        this.supplySeconds = state.wave >= timedSupply.wave && typeof state.supplySeconds === 'number'
+            && state.supplySeconds > 0 && state.supplySeconds <= 10 ? state.supplySeconds : 0;
         this.adRewardProgress = adProgress ? { ...adProgress }
             : { next: state.adRewards?.populationClaimed === true ? 2 : state.adRewards?.openingClaimed === true ? 1 : 0,
                 unlocked: false };

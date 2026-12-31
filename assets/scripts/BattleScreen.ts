@@ -5,18 +5,19 @@ import { Feedback, Preferences } from './Feedback';
 import { BattleButtonFx } from './BattleButtonFx';
 import { BattleArt, overviewZoom } from './BattleArt';
 import { BattleMotion } from './BattleMotion';
-import { OpeningChannel } from './OpeningChannel';
+import { GuideStep, OpeningChannel } from './OpeningChannel';
 import { DefeatSequence } from './DefeatSequence';
 import { eventEnterSeconds, eventExitSeconds, eventTransitionSeconds } from './Waves';
 import { buildings, Camp } from './Buildings';
 import {
-    battlefieldWidth as WIDTH, Defense, designWidth, SoldierKind, Upgrade,
+    battlefieldWidth as WIDTH, Defense, designWidth, populationShortage, SoldierKind, Upgrade,
 } from './Defense';
 import { showUnitDetails } from './UnitDetails';
 import { Tab, UpgradeList } from './UpgradeList';
 import { AMBER, amount, ArtKey, BLUE, button, ButtonHold, color, DARK, INK, inventory, label, MINT, MUTED, nodeAt, paymentButtons, RED, setFill, Visuals } from './Visuals';
 
 const CONSOLE_HEIGHT = 386;
+const FIELD_PANEL_TINT = '#ffffffe8';
 const CONSOLE_TAB_TOP = CONSOLE_HEIGHT - 71;
 const HEADER_HEIGHT = 54;
 const TOP = 78;
@@ -25,7 +26,12 @@ const battlefieldZooms = [overviewZoom, 0.65, 0.8, 1] as const;
 const defaultZoomIndex = battlefieldZooms.indexOf(1);
 const battleSpeeds = [1, 2, 3, 5] as const;
 type Settlement = Defense['settlement'];
+function guidedPurchase(step: GuideStep): Upgrade | undefined {
+    if (step === 'research') return undefined;
+    return step === 'hire' ? 'rifle' : step;
+}
 type Actions = {
+    recruitedReinforcement: () => void;
     home: (loot: Settlement) => void;
     bestWave: () => number;
     showSupplyAd: (parent: Node, receive: () => void) => Node;
@@ -49,7 +55,7 @@ export class BattleScreen {
     private pendingBaseLayout = false;
     private tab: Tab = 'recruit';
     private lists?: Record<Tab, UpgradeList>;
-    private selectTab!: (index: number) => void;
+    private tabs!: ReturnType<Visuals['tabPair']>;
     private speed: typeof battleSpeeds[number] = 1;
     private zoomIndex = defaultZoomIndex;
     private zoom = 1;
@@ -78,23 +84,37 @@ export class BattleScreen {
     private announced = 0;
     private objectivePanel!: BattleObjectivePanel;
     private objectiveFlashTime = 0;
-    private adButton!: Node;
+    private populationNotice!: Node;
+    private noticeTime = 0;
+    private fixedSupply!: ReturnType<BattleScreen['makeAdButton']>;
+    private timedSupply!: ReturnType<BattleScreen['makeAdButton']>;
     private supplyAd?: Node;
-    private adAmount!: Label;
-    private adResourceIcon!: Sprite;
     private baseLevel!: Label;
     private baseHealth!: Label;
     private healthBar!: Sprite;
     private population!: Label;
+    private oreCard!: Node;
     private ore!: Label;
     private oil!: Label;
     private oreIncome!: Label;
     private oilIncome!: Label;
-    private readonly opening?: OpeningChannel;
+    private opening?: OpeningChannel;
+    private waitingForMiner = false;
+    private commandPanel?: UIOpacity;
+
+    private revealCommands() {
+        if (!this.commandPanel) return;
+        const progress = this.opening?.consoleReveal ?? 1;
+        this.commandPanel.node.active = progress > 0;
+        this.commandPanel.opacity = Math.round(255 * progress);
+    }
+
+    private recoveryPending: boolean;
 
     constructor(private ui: Visuals, readonly model: Defense, private actions: Actions, private feedback: Feedback,
-        private savePreferences: () => void, showOpening = false) {
-        if (showOpening) this.opening = new OpeningChannel(model);
+        private savePreferences: () => void, private readonly showOpening = false) {
+        this.recoveryPending = showOpening;
+        if (showOpening) this.opening = new OpeningChannel(feedback);
     }
 
     mount(root: Node, height: number) {
@@ -118,8 +138,12 @@ export class BattleScreen {
         this.makeHeader();
         this.makeZoomControls(viewport);
         this.makeConsole();
-        this.opening?.mount(this.ui, root, this.fieldBottom, this.lists!.recruit.recruitButton('rifle')!,
-            this.healthBar, this.waveBar);
+        const noticeWidth = 288;
+        this.populationNotice = nodeAt(this.fieldControls, '人口提示', (WIDTH - noticeWidth) / 2, this.fieldBottom - 62, noticeWidth, 44);
+        this.ui.panel(this.populationNotice, 'slot', 0, 0, noticeWidth, 44, FIELD_PANEL_TINT);
+        label(this.populationNotice, populationShortage, noticeWidth / 2, 22, noticeWidth - 16, 20, AMBER, true, true);
+        this.populationNotice.active = this.noticeTime > 0;
+        this.fieldControls.active = !this.opening;
         this.makePausePanel();
         const shade = nodeAt(root, '失守遮罩', 0, 0, WIDTH, height);
         shade.active = false;
@@ -130,6 +154,7 @@ export class BattleScreen {
         this.applyCamera();
         if (!this.model.lost) this.art.draw(this.model, this.feedback.prefs.numbers);
         this.switchTab(this.tab);
+        if (this.opening) this.mountGuide();
         if (this.inspected) this.inspect(this.inspected);
         if (this.model.eventRemaining > 0) this.updateEventPopup();
         else if (this.eventOpen) this.openEvent();
@@ -137,19 +162,95 @@ export class BattleScreen {
 
     private get transitioning() { return this.model.eventRemaining > 0; }
 
-    pauseForBackground() {
+    private mountGuide() {
+        const { recruit, research } = this.lists!;
+        const opening = this.opening!;
+        const recovery = opening.target && opening.target !== 'hire';
+        if (recovery) {
+            this.updateTutorialCommands();
+            research.scroll.stopAutoScroll();
+            research.scroll.scrollToTop(0);
+        }
+        const targets = recovery ? {
+            research: this.tabs.controls[1],
+            armor: research.purchaseButton('armor'),
+            repair: research.purchaseButton('repair'),
+            miner: { ...recruit.purchaseButton('miner')!, readout: this.oreCard },
+        } : { hire: recruit.purchaseButton('rifle') };
+        opening.mount(this.ui, this.root, this.fieldBottom, targets, step => this.guideTap(step), this.purchaseHold);
+    }
+
+    private guideTap(step: GuideStep) {
+        if (this.opening?.target !== step) return false;
+        const purchase = guidedPurchase(step);
+        if (purchase) return this.purchase(purchase);
+        this.switchTab('research');
+        this.opening.completed(step, this.model);
+        return true;
+    }
+
+    private finishRecovery() {
+        this.recoveryPending = false;
+    }
+
+    private checkRecovery() {
+        const m = this.model;
+        if (!this.recoveryPending || this.opening || m.clearedWaves < 1 || !this.canPurchase) return;
+        const remaining = (['armor', 'repair'] as const).filter(key => !m.levels[key]);
+        if (!remaining.length) {
+            if (!this.waitingForMiner) return this.finishRecovery();
+            if (!m.minerLessonUnlocked) return;
+            if (!m.levels.miner && m.population < m.capacity && m.ore < m.cost('miner').ore) return;
+            this.waitingForMiner = false;
+            if (m.levels.miner || m.population >= m.capacity) {
+                this.finishRecovery();
+                this.updateTutorialCommands();
+                return;
+            }
+            this.opening = new OpeningChannel(this.feedback, 'miner');
+            this.fieldControls.active = false;
+            this.switchTab('recruit');
+            this.mountGuide();
+            return;
+        }
+        // A player can spend ore before the first clear. Never freeze production with an unaffordable step.
+        if (m.ore < remaining.reduce((cost, key) => cost + m.cost(key).ore, 0)) return;
         this.purchaseHold.cancel();
-        if (this.paused || this.results || this.model.finished || this.transitioning) return;
-        this.paused = true;
-        this.refresh();
+        this.opening = new OpeningChannel(this.feedback, this.tab === 'research' ? remaining[0] : 'research');
+        this.fieldControls.active = false;
+        this.mountGuide();
+    }
+
+    cancelHeldPurchase() {
+        this.purchaseHold.cancel();
     }
 
     update(delta: number) {
         this.buttonFx.update(delta);
+        if (this.noticeTime > 0) {
+            this.noticeTime = Math.max(0, this.noticeTime - delta);
+            if (this.noticeTime < 1e-8) {
+                this.noticeTime = 0;
+                this.populationNotice.active = false;
+            }
+        }
         const dt = Math.min(delta, 0.12);
         const canPurchase = this.canPurchase;
         if (!canPurchase) this.purchaseHold.cancel();
-        this.opening?.update(dt, canPurchase);
+        if (this.opening) {
+            this.opening.update(dt);
+            this.revealCommands();
+            if (this.opening.frozen) {
+                this.art.drawDeployments(this.model, dt);
+                if (this.model.hp < this.model.maxHp * 0.3) this.art.drawSmoke(dt);
+                return;
+            }
+            if (this.opening.done) {
+                this.opening = undefined;
+                this.fieldControls.active = true;
+                this.refresh();
+            }
+        }
         if (this.results || this.eventOpen || this.supplyAd?.activeInHierarchy) return;
         if (this.defeat) {
             this.updateDefeat(dt);
@@ -166,7 +267,10 @@ export class BattleScreen {
                 this.zoom += Math.max(-step, Math.min(step, target - this.zoom));
                 this.applyCamera();
             }
-            m.advance(dt, WIDTH / 2, this.centerY - TOP, this.fieldBottom - this.centerY, true, this.speed);
+            m.advance(dt, WIDTH / 2, this.centerY - TOP, this.fieldBottom - this.centerY, true, this.speed,
+                !!this.opening || this.recoveryPending);
+            this.opening?.observe(m);
+            this.checkRecovery();
             if (wasTransitioning || this.transitioning) {
                 if (!wasTransitioning) {
                     this.purchaseHold.cancel();
@@ -181,11 +285,11 @@ export class BattleScreen {
                 this.announced = m.forecast.wave;
                 if (m.forecast.boss || m.forecast.formation === 'air' || m.needsAirDefense) this.feedback.play('notice');
             }
-            if (!m.lost) this.art.draw(m, this.feedback.prefs.numbers);
+            if (!m.lost) this.art.draw(m, this.feedback.prefs.numbers, dt);
         }
         this.objectiveFlashTime = Math.max(0, this.objectiveFlashTime - dt);
         this.uiClock += dt;
-        if (this.uiClock >= 0.1 || this.model.finished || this.model.objective.ready) {
+        if (this.uiClock >= 0.1 || this.model.finished || this.model.objective.ready || this.opening?.frozen) {
             this.uiClock = 0;
             this.refresh();
         }
@@ -236,12 +340,12 @@ export class BattleScreen {
         this.objectivePanel = new BattleObjectivePanel(ui, this.fieldControls, objectiveTop);
     }
 
-    private makeAdButton(console: Node) {
+    private makeAdButton(console: Node, timed: boolean) {
         const { ui } = this;
         const size = 72;
         const center = size / 2;
-        this.adButton = nodeAt(console, '广告奖励', 10, -size - 3, size, size);
-        const face = nodeAt(this.adButton, '圆形底板', center, center, size, size, 0.5, 0.5).addComponent(Graphics);
+        const root = nodeAt(console, timed ? '限时补给' : '固定补给', 10, -size - 3, size, size);
+        const face = nodeAt(root, '圆形底板', center, center, size, size, 0.5, 0.5).addComponent(Graphics);
         // Match the tinted slot used by the battle objective.
         face.fillColor = color('#09152bdc');
         face.circle(0, 0, center - 2);
@@ -250,19 +354,34 @@ export class BattleScreen {
         face.lineWidth = 2;
         face.circle(0, 0, center - 2);
         face.stroke();
-        this.adResourceIcon = ui.icon(this.adButton, 'ore', center, center - 9, 22);
-        this.adAmount = label(this.adButton, '', center, center + 13, 52, 14, INK, true, true, 2);
-        ui.icon(this.adButton, 'video', 12, 12, 28);
-        button(this.adButton, '领取广告奖励', 0, 0, size, size, () => {
-            const offer = this.model.adReward;
-            if (!offer || this.supplyAd?.activeInHierarchy || this.withdrawn || this.paused || this.transitioning) return false;
-            this.purchaseHold.cancel();
-            this.supplyAd = this.actions.showSupplyAd(this.root, () => {
-                if (this.model.adReward !== offer || !this.model.claimAdReward()) return;
-                this.feedback.play('reward');
-                this.refresh();
-            });
-        }, face);
+        const icon = ui.icon(root, 'ore', center, center - 9, 22);
+        const quantity = label(root, '', center, center + 13, 52, 14, INK, true, true, 2);
+        ui.icon(root, 'video', 12, 12, 28);
+        const clock = timed ? label(root, '', size - 7, 9, 38, 15, AMBER, true, true, 2) : undefined;
+        button(root, '领取战场补给', 0, 0, size, size, () => this.claimSupply(timed), face);
+        return (stacked = false) => {
+            const offer = timed ? this.model.timedAdReward : this.model.adReward;
+            root.active = !!offer && !this.opening && !this.showOpening;
+            if (!offer) return;
+            root.setPosition(10, size + 3 + (stacked ? size + 8 : 0));
+            quantity.string = String(offer.amount);
+            icon.spriteFrame = ui.frame(offer.kind);
+            if (clock) clock.string = Math.ceil(this.model.supplySeconds) + 's';
+        };
+    }
+
+    private claimSupply(timed = false) {
+        const current = () => timed ? this.model.timedAdReward : this.model.adReward;
+        const offer = current();
+        if (!offer || this.showOpening || this.opening || !this.canPurchase) return false;
+        this.purchaseHold.cancel();
+        const receive = () => {
+            if (current() !== offer || !this.model.claimAdReward(timed)) return;
+            this.feedback.play('reward');
+            this.refresh();
+        };
+        this.supplyAd = this.actions.showSupplyAd(this.root, receive);
+        return true;
     }
 
     private applyCamera() {
@@ -295,7 +414,7 @@ export class BattleScreen {
     private makeZoomControls(viewport: Node) {
         const ui = this.ui;
         const root = nodeAt(this.fieldControls, '战场缩放', WIDTH - 116, this.fieldBottom - 41, 106, 32);
-        ui.panel(root, 'slot', 0, 0, 106, 32, '#ffffffe8');
+        ui.panel(root, 'slot', 0, 0, 106, 32, FIELD_PANEL_TINT);
         const indicator = label(root, '', 53, 16, 44, 13, INK, true, true);
         this.stepControls(root, 16, 90, 16, 24, ['缩小战场', '放大战场'], this.zoomIndex, battlefieldZooms.length, index => {
             this.zoomIndex = index;
@@ -374,7 +493,7 @@ export class BattleScreen {
         this.purchaseHold.cancel();
         this.eventOpen = !timed;
         const { ui, model } = this;
-        const panelHeight = timed ? 258 : 238;
+        const panelHeight = timed ? 286 : 266;
         const cardY = this.centerY + 10;
         const root = timed ? ui.backdrop(this.root, '随机事件详情', WIDTH, this.height, '#46547770')
             : ui.overlay(this.root, '随机事件详情', WIDTH, this.height,
@@ -383,12 +502,13 @@ export class BattleScreen {
         const y = -panelHeight / 2;
         if (timed) ui.panel(card, 'frame', -227, y, 454, panelHeight);
         ui.dialogTitle(card, '情报', -227, y, 454);
-        ui.icon(card, `event_${model.eventKind}`, 0, y + 111, 76);
+        label(card, '接下去10回合', 0, y + 81, 410, 17, BLUE, true, true);
+        ui.icon(card, `event_${model.eventKind}`, 0, y + 139, 76);
         const [effect, bonus] = model.eventDescription.split(' · ');
-        label(card, effect, 0, y + 171, 410, 18, eventStatus[model.eventKind].tint, true);
-        if (bonus) label(card, bonus, 0, y + 199, 393, 15, AMBER, true);
+        label(card, effect, 0, y + 199, 410, 18, eventStatus[model.eventKind].tint, true);
+        if (bonus) label(card, bonus, 0, y + 227, 393, 15, AMBER, true);
         if (timed) {
-            const countdown = label(card, '', 0, y + 232, 395, 28, AMBER, true, true);
+            const countdown = label(card, '', 0, y + 260, 395, 28, AMBER, true, true);
             this.timedEvent = { root, countdown, fade: root.addComponent(UIOpacity) };
         }
     }
@@ -429,7 +549,8 @@ export class BattleScreen {
         const stock = (key: 'ore' | 'oil', x: number, w: number) => {
             const locked = key === 'oil' && !model.oilUnlocked;
             const valueY = locked ? 41 : 31;
-            ui.panel(root, 'card', x, 10, w, 63);
+            const card = ui.panel(root, 'card', x, 10, w, 63);
+            if (key === 'ore') this.oreCard = card.node;
             ui.icon(root, key, x + 23, valueY, 25, 25);
             const total = label(root, '', x + 41, valueY, w - 48, 17, locked ? MUTED : key === 'ore' ? AMBER : BLUE, false, true);
             const rate = label(root, '', x + w / 2, 53, w - 13, 14, MUTED, true);
@@ -438,17 +559,31 @@ export class BattleScreen {
         };
         [this.ore, this.oreIncome] = stock('ore', 290, 117);
         [this.oil, this.oilIncome] = stock('oil', 409, 118);
-        this.makeAdButton(root);
+        this.fixedSupply = this.makeAdButton(root, false);
+        this.timedSupply = this.makeAdButton(root, true);
         const recruits: Upgrade[] = ['capacity', 'miner'];
         if (model.oilUnlocked) recruits.push('driller');
         recruits.push(...model.unitOptions);
-        const list = (tab: Tab, keys: Upgrade[]) => new UpgradeList(ui, root, model, tab, false,
+        const commands = nodeAt(root, '战斗指令', 0, 0, WIDTH, CONSOLE_HEIGHT);
+        const list = (tab: Tab, keys: Upgrade[]) => new UpgradeList(ui, commands, model, tab, false,
             keys, 77, CONSOLE_TAB_TOP - 84, this.lists?.[tab].scroll.getScrollOffset().y ?? 0, SCALE,
             key => this.purchase(key), key => this.inspect(key), this.purchaseHold);
         this.lists = { recruit: list('recruit', recruits), research: list('research', model.researchOptions) };
 
-        this.selectTab = ui.tabPair(root, CONSOLE_TAB_TOP, [['雇佣', 'rifle'], ['研究', 'research']],
+        this.tabs = ui.tabPair(commands, CONSOLE_TAB_TOP, [['雇佣', 'rifle'], ['研究', 'research']],
             this.tab === 'recruit' ? 0 : 1, i => this.switchTab(i === 0 ? 'recruit' : 'research'));
+        this.commandPanel = commands.addComponent(UIOpacity);
+        this.updateTutorialCommands();
+        this.revealCommands();
+    }
+
+    private updateTutorialCommands() {
+        if (!this.showOpening || !this.commandPanel) return;
+        const { hit, face, symbol, text } = this.tabs.controls[1];
+        const canResearch = !this.recoveryPending || this.model.clearedWaves >= 1;
+        for (const node of [hit, face.node, symbol.node, text.node]) node.active = canResearch;
+        const rifleOnly = this.recoveryPending && !this.model.levels.miner && (this.waitingForMiner || !(this.model.levels.armor && this.model.levels.repair));
+        this.lists!.recruit.showRifleOnly(rifleOnly, !this.waitingForMiner);
     }
 
     private inspect(key: SoldierKind) {
@@ -466,11 +601,10 @@ export class BattleScreen {
 
     private switchTab(tab: Tab) {
         this.purchaseHold.cancel();
-        if (tab !== this.tab) this.opening?.dismissRequest();
         this.tab = tab;
         this.lists!.research.container.active = tab === 'research';
         this.lists!.recruit.container.active = tab === 'recruit';
-        this.selectTab(tab === 'recruit' ? 0 : 1);
+        this.tabs.select(tab === 'recruit' ? 0 : 1);
         this.refresh();
     }
 
@@ -481,13 +615,37 @@ export class BattleScreen {
 
     private purchase(key: Upgrade) {
         if (!this.canPurchase) return false;
+        if (this.waitingForMiner && (key === 'miner' || key === 'capacity')) return false;
+        // Keep the first wave deterministic until the repair lesson.
+        const step = this.opening?.target;
+        if (this.showOpening && this.recoveryPending && !this.waitingForMiner && key === 'rifle'
+            && this.model.levels.rifle) return false;
+        if (this.opening && (!step || key !== guidedPurchase(step))) return false;
         const research = this.tab === 'research';
         const failure = this.model.buy(key);
         if (failure) {
+            if (failure === populationShortage) {
+                this.noticeTime = 1.5;
+                this.populationNotice.active = true;
+            }
             this.refresh();
             return false;
         }
-        if (key !== 'rifle') this.opening?.dismissRequest();
+        if (this.noticeTime > 0) {
+            this.noticeTime = 0;
+            this.populationNotice.active = false;
+        }
+        if (this.opening && step) {
+            this.opening.completed(step, this.model);
+            if (step === 'hire') this.actions.recruitedReinforcement();
+            if (this.opening.done && this.recoveryPending) {
+                if (this.showOpening && !this.model.levels.miner) {
+                    this.waitingForMiner = true;
+                    this.updateTutorialCommands();
+                }
+                else this.finishRecovery();
+            }
+        }
         this.feedback.play(research ? 'upgrade' : 'deploy', 165);
         const repeating = this.purchaseHold.active;
         if (repeating && this.model.blockage(key)) this.purchaseHold.cancel();
@@ -519,7 +677,9 @@ export class BattleScreen {
         this.population.string = `${model.population}/${model.capacity}`;
         this.population.color = color(model.population >= model.capacity ? AMBER : MINT);
         this.baseLevel.string = '基地 Lv.' + model.levels.base;
-        this.baseHealth.string = `${Math.ceil(model.hp)}/${model.maxHp}`;
+        // Show small repair ticks without displaying full health a second after a hit.
+        const health = model.hp > 0 ? Math.max(0.1, Math.floor(model.hp * 10 + 1e-7) / 10) : 0;
+        this.baseHealth.string = `${health}/${model.maxHp}`;
         const hp = model.hp / model.maxHp;
         this.baseHealth.color = color(hp < 0.3 ? RED : MINT);
         this.healthBar.spriteFrame = ui.frame(hp < 0.3 ? 'danger' : 'healthFill');
@@ -528,15 +688,10 @@ export class BattleScreen {
         this.oreIncome.string = `+${Number(model.oreRate.toFixed(1))}/s`;
         this.oil.string = model.oilUnlocked ? inventory(model.oil) : '未解锁';
         this.oilIncome.string = model.oilUnlocked ? `+${Number(model.oilRate.toFixed(1))}/s` : '';
-        const ad = model.adReward;
-        this.adButton.active = !!ad && !model.lost;
-        if (ad) {
-            this.adAmount.string = amount(ad.amount);
-            this.adResourceIcon.spriteFrame = ui.frame(ad.kind);
-        }
+        this.fixedSupply();
+        this.timedSupply(!!model.adReward);
         this.objectivePanel.refresh(model.objective, this.objectiveFlashTime > 0);
         this.lists![this.tab].refresh();
-        this.opening?.update(0, this.canPurchase);
         if (this.results || (!model.finished && !this.withdrawn)) return;
         this.purchaseHold.cancel();
         this.closeDetails();
@@ -621,6 +776,10 @@ export class BattleScreen {
         }
 
         const footer = y + 493 + extra;
+        if (this.showOpening) {
+            ui.action(root, cleared < 10 ? '前往升级' : '确认', 'amber', 172, footer, 196, 62, confirm, '确认', 22);
+            return;
+        }
         const remaining = this.actions.bonusRemaining();
         const canDouble = loot.gold > 0 && remaining > 0;
         const double = ui.action(root, '×2', paymentButtons.ad,

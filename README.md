@@ -14,7 +14,7 @@ Cocos Creator 3.8.8 和 TypeScript 开发的竖屏基地防守游戏。在局外
 
 1. 在 Cocos Dashboard 导入仓库根目录，使用 Cocos Creator 3.8.8 打开。
 2. 在资源面板中双击 [Outpost.scene](assets/scenes/Outpost.scene)，点击编辑器顶部的预览按钮。
-3. 新档首次启动直接进入 5 秒战斗准备，显示[开场通讯](docs/preview/opening-channel.webp)。点机枪兵右侧的「25」雇佣援军，或点「跳过引导」自由操作。已有存档从首页点「战斗」开局。
+3. 新档直接进入[首战引导](docs/preview/opening-channel.webp)。基地降至 7 点生命后，点机枪兵右侧的「25」雇佣守军。守住第 1 回合后，按手势打开「研究」，依次升级「基地生命值」和「基地恢复速度」，再按引导购买矿车并扩充人口。结算后跟随手势在「升级」中永久强化基地，再次进攻。单局守住 10 回合后回到首页，即可进入「建筑」。
 
 ### 运行本地试玩版
 

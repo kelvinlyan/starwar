@@ -1,11 +1,56 @@
-import { Graphics, Node, Sprite, UIOpacity, UITransform } from 'cc';
+import { BlockInputEvents, Graphics, Node, Sprite, UIOpacity, UITransform } from 'cc';
 import type { Defense } from './Defense';
-import { AMBER, BLUE, button, color, INK, label, MINT, MUTED, nodeAt, Visuals } from './Visuals';
+import type { Feedback } from './Feedback';
+import { guideHand } from './GuideHand';
+import { AMBER, BLUE, button, ButtonHold, color, INK, label, MINT, nodeAt, Visuals } from './Visuals';
 
-type Cue = 'call' | 'recruit' | 'reply' | 'defend';
+export type GuideStep = 'hire' | 'research' | 'armor' | 'repair' | 'miner';
+type HomeStep = 'upgrade' | 'fortify' | 'fortifyAgain' | 'restore' | 'restoreAgain' | 'trainRifle' | 'retry' | 'building';
+type Highlight = GuideStep | HomeStep;
+type GuideTarget = { hit: Node; face: Sprite | Graphics; readout?: Node };
+type Cue = 'contact' | 'call' | 'reply' | Highlight;
+type TextFrame = { at: number; first: string; second: string; keyDown?: boolean };
+const cueDuration = 3;
 
-// The price marker lives inside the scroll mask. The two gauges use their tracks'
-// centers, so the marks stay in place even when the fills are empty.
+// Keep the two lines fixed while typing. Punctuation and line breaks leave short gaps.
+function transmission(speaker: string, top: string, bottom: string) {
+    const text = { first: '', second: '' };
+    const frames: TextFrame[] = [{ at: 0, ...text }];
+    let at = 0.1, down = true;
+    function append(line: keyof typeof text, content: string) {
+        for (const char of content) {
+            text[line] += char;
+            const keyDown = /[\s，。！…「」.]/.test(char) ? undefined : down;
+            frames.push({ at, ...text, keyDown });
+            if (keyDown !== undefined) down = !down;
+            at += /[，。！…]/.test(char) ? 0.15 : 0.06;
+        }
+    }
+    append('first', top);
+    at += 0.09;
+    append('second', bottom);
+    return { speaker, frames };
+}
+
+const messages = {
+    upgrade: transmission('月背哨站', '指挥官，防线失守了。', '用战斗赚到的金币升级基地。'),
+    fortify: transmission('月背哨站', '这里的升级每局都生效。', '先用金币加固基地。'),
+    fortifyAgain: transmission('月背哨站', '再加固一次。', '下次出击就有 16 点生命。'),
+    restore: transmission('月背哨站', '上次受损后只能临时抢修。', '这次让基地开局就能回血。'),
+    restoreAgain: transmission('月背哨站', '再升一级恢复速度。', '每秒可以恢复 0.6 点生命。'),
+    trainRifle: transmission('月背哨站', '基地加固完毕！', '用剩下的金币连续升级机枪兵。'),
+    retry: transmission('月背哨站', '准备就绪，重新出击！', '守住第 10 回合，解锁建筑。'),
+    building: transmission('月背哨站', '我们守住了第 10 回合！', '「建筑」已开放，去看看吧。'),
+    contact: transmission('月背哨站', '指挥官，这里是月背哨站。', '附近十二座哨站都失联了。'),
+    call: transmission('月背哨站', '等等……我看到它们了！', '是虫群！'),
+    hire: transmission('月背哨站', '基地遭到攻击！', '请求增援！'),
+    reply: transmission('机枪兵', '指挥官，收到你的呼叫。', '援军已到位。'),
+    research: transmission('机枪兵', '暂且守住了！基地还在冒烟。', '指挥官，快打开「研究」！'),
+    armor: transmission('月背哨站', '研究「基地生命值」。', '生命值和上限各增加 2 点。'),
+    repair: transmission('月背哨站', '研究「基地恢复速度」。', '让基地每秒恢复 0.2 点生命。'),
+    miner: transmission('月背哨站', '指挥官，雇佣一辆矿车吧！', '每秒能多采 1 单位矿物。'),
+};
+
 function outline(parent: Node, x: number, y: number, w: number, h: number, tint: string) {
     const root = nodeAt(parent, '引导亮边', x, y, w, h, 0.5, 0.5);
     const ink = root.addComponent(Graphics);
@@ -21,127 +66,205 @@ function outline(parent: Node, x: number, y: number, w: number, h: number, tint:
     return root.addComponent(UIOpacity);
 }
 
-function gaugeMark(fill: Sprite) {
-    const node = fill.node;
-    const { width, height } = node.getComponent(UITransform)!;
-    return outline(node.parent!, node.position.x, -node.position.y, width + 10, height + 8, BLUE);
+function buttonGuide(root: Node, { hit, face, readout }: GuideTarget, step: Highlight, press: () => boolean, hold?: ButtonHold) {
+    const { width, height } = hit.getComponent(UITransform)!;
+    const surface = root.getComponent(UITransform)!;
+    const focus = nodeAt(root, '操作指引', 0, 0, width, height, 0.5, 0.5);
+    const fade = focus.addComponent(UIOpacity);
+    const shade = focus.addComponent(Graphics);
+    const w = width / 2, h = height / 2;
+    const span = surface.width + 80, reach = surface.height + 160;
+    shade.fillColor = color('#24272cb0');
+    function drawShade() {
+        if (readout) {
+            // The resource card is above the button. Only the button receives input.
+            const center = surface.convertToNodeSpaceAR(readout.worldPosition);
+            const size = readout.getComponent(UITransform)!;
+            const dx = center.x - focus.position.x, dy = center.y - focus.position.y;
+            const half = size.width * readout.scale.x / 2, tall = size.height * readout.scale.y;
+            const bottom = dy - tall / 2;
+            shade.rect(-span, bottom + tall, span * 2, reach);
+            shade.rect(-span, bottom, span + dx - half, tall);
+            shade.rect(dx + half, bottom, span - dx - half, tall);
+            shade.rect(-span, h, span * 2, bottom - h);
+        } else shade.rect(-span, h, span * 2, reach);
+        shade.rect(-span, -h - reach, span * 2, reach);
+        shade.rect(-span, -h, span - w, height);
+        shade.rect(w, -h, span - w, height);
+        shade.fill();
+    }
+    let shaded = false;
+    const border = outline(focus, 0, 0, width, height, AMBER);
+    const hand = guideHand(focus);
+    // Point up at the two-column research buttons so their names and values stay visible.
+    const pointUp = step === 'armor' || step === 'repair' || step === 'fortify' || step === 'fortifyAgain'
+        || step === 'restore' || step === 'restoreAgain';
+    if (pointUp) hand.angle = 90;
+    // Same hit box, face, drag cancellation and purchase path. The hold clock is frozen.
+    button(focus, hit.name, -w, -h, width, height, press, face, hold);
+    return (age: number) => {
+        focus.active = age >= 0;
+        if (!focus.active) return;
+        const pos = surface.convertToNodeSpaceAR(hit.worldPosition);
+        focus.setPosition(pos.x + w, pos.y - h);
+        if (!shaded) {
+            drawShade();
+            shaded = true;
+        }
+        fade.opacity = pointUp ? 255 : Math.round(255 * Math.min(1, age / 0.18));
+        const pulse = (1 - Math.cos(age * 7)) / 2;
+        border.opacity = Math.round(170 + 85 * pulse);
+        if (pointUp) hand.setPosition(0, -h - 14 + 10 * pulse);
+        else hand.setPosition(-w - 14 + 10 * pulse, 3);
+    };
 }
 
-function channelView(ui: Visuals, root: Node, bottom: number, price: Node, cost: number,
-    health: Sprite, wave: Sprite, skip: () => void) {
-    const { width, height } = price.getComponent(UITransform)!;
-    const recruit = outline(price, width / 2, height / 2, width, height, AMBER);
-    const arrow = nodeAt(recruit.node, '增援方向', 0, 0, 20, 20).addComponent(Graphics);
-    arrow.lineWidth = 3;
-    arrow.strokeColor = color(AMBER);
-    for (const y of [0, -8]) {
-        arrow.moveTo(-10, y);
-        arrow.lineTo(0, y + 6);
-        arrow.lineTo(10, y);
-        arrow.stroke();
-    }
-    const gauges = [gaugeMark(health), gaugeMark(wave)];
-    // Leave the ad and zoom controls on either side unobstructed.
-    const card = nodeAt(root, '哨站通讯', 90, bottom - 98, 326, 88);
+function channelView<T extends Highlight>(ui: Visuals, surface: Node, bottom: number, targets: Partial<Record<T, GuideTarget>>,
+    press: (step: T) => boolean, hold?: ButtonHold) {
+    const { width, height } = surface.getComponent(UITransform)!;
+    const root = nodeAt(surface, '首战引导', 0, 0, width, height);
+    root.addComponent(BlockInputEvents);
+    const guides = (Object.keys(targets) as T[]).map(step => ({
+        step, draw: buttonGuide(root, targets[step]!, step, () => press(step), hold),
+    }));
+    const x = (width - 326) / 2;
+    const card = nodeAt(root, '哨站通讯', x, 0, 326, 88);
     const fade = card.addComponent(UIOpacity);
     ui.panel(card, 'slot', 0, 0, 326, 88, '#dadffbf7');
     ui.icon(card, 'portrait', 37, 44, 54);
-    const portrait = ui.icon(card, 'rifle', 37, 44, 44);
+    const outpost = ui.icon(card, 'hq', 37, 44, 44);
+    const soldier = ui.icon(card, 'rifle', 37, 44, 44);
     const signal = nodeAt(card, '通讯信号', 74, 24, 16, 14).addComponent(Graphics);
     signal.fillColor = color(BLUE);
     for (let i = 0; i < 4; i++) signal.rect(i * 4, 0, 2.5, 4 + i * 3);
     signal.fill();
     const speaker = label(card, '', 96, 18, 142, 15, BLUE, false, true);
-    label(card, '跳过引导', 282, 18, 76, 13, MUTED, true);
-    button(card, '跳过引导', 242, -3, 84, 42, skip);
     const first = label(card, '', 73, 44, 245, 17, INK, false, true);
     const second = label(card, '', 73, 67, 245, 17, INK, false, true);
 
-    const lines = {
-        call: ['机枪兵 · 一号', '指挥官，哨站只剩我一个人了。', '虫群逼近，请求增援！'],
-        recruit: ['增援指令', '点机枪兵右侧的「' + cost + '」，', '派出援军。'],
-        reply: ['机枪兵 · 二号', '收到，一号。', '背后交给我。'],
-        defend: ['防守目标', '部队会自动开火。', '保护基地，守住第 1 回合。'],
-    };
     let last: Cue | undefined;
-    return (cue: Cue | undefined, age: number, highlight: boolean) => {
-        const pulse = 195 + Math.round(60 * Math.sin(age * 5));
-        recruit.node.active = highlight;
-        if (highlight) {
-            recruit.opacity = pulse;
-            arrow.node.setPosition(0, -height / 2 - 15 + 3 * Math.sin(age * 5));
+    return (cue: Cue | 'waiting' | 'done', age: number, index: number, fromSouth: boolean) => {
+        if (cue === 'done') {
+            root.active = false;
+            root.destroy();
+            return;
         }
-        for (const gauge of gauges) {
-            gauge.node.active = cue === 'defend';
-            if (gauge.node.active) gauge.opacity = pulse;
-        }
-        card.active = !!cue;
-        if (!cue) return;
+        for (const guide of guides) guide.draw(guide.step === cue ? age : -1);
+        card.active = cue !== 'waiting';
+        if (cue === 'waiting') return;
+        const frame = messages[cue].frames[index];
         if (cue !== last) {
             last = cue;
-            [speaker.string, first.string, second.string] = lines[cue];
-            portrait.node.setScale(cue === 'reply' ? -1 : 1, 1, 1);
-            second.color = color(cue === 'call' || cue === 'recruit' ? AMBER : cue === 'reply' ? MINT : INK);
+            speaker.string = messages[cue].speaker;
+            soldier.node.active = cue === 'reply' || cue === 'research';
+            outpost.node.active = !soldier.node.active;
+            second.color = color(cue === 'contact' ? INK : cue === 'reply' ? MINT : AMBER);
         }
+        first.string = frame.first;
+        second.string = frame.second;
         const enter = Math.min(1, age / 0.18);
         fade.opacity = Math.round(255 * enter);
-        card.setPosition(90, 98 - bottom - 8 * (1 - enter) ** 2);
+        const top = cue === 'call' && fromSouth ? 68 : bottom - 98;
+        card.setPosition(x, -top - 8 * (1 - enter) ** 2);
     };
 }
 
-/** Lives for the first battle only. Rebuilding the HUD replaces the view, not the conversation. */
+export function homeGuide(ui: Visuals, surface: Node, feedback: Feedback, step: HomeStep, target: GuideTarget,
+    press: () => boolean) {
+    const height = surface.getComponent(UITransform)!.height;
+    const bottom = step === 'upgrade' || step === 'building' ? height - 105 : step === 'retry' ? height * 0.6 : 208;
+    const draw = channelView<HomeStep>(ui, surface, bottom, { [step]: target }, press);
+    const frames = messages[step].frames;
+    let age = 0, index = 0;
+    draw(step, 0, 0, false);
+    return (dt: number) => {
+        age += dt;
+        const before = index;
+        while (index + 1 < frames.length && frames[index + 1].at <= age) index++;
+        const key = frames[index].keyDown;
+        if (index !== before && key !== undefined) feedback.radioKey(key);
+        draw(step, age, index, false);
+    };
+}
+
+/** Rebuilding the HUD replaces the view, not the conversation. */
 export class OpeningChannel {
     private view?: ReturnType<typeof channelView>;
-    private cue?: Cue = 'call';
+    private cue: Cue | 'waiting' | 'done';
+    private sighted = false;
+    private fromSouth = false;
     private age = 0;
-    private reinforced = false;
-    private fired = false;
-    private done = false;
+    private frameIndex = 0;
 
-    constructor(private model: Defense) {}
-
-    mount(ui: Visuals, root: Node, bottom: number, price: Node, health: Sprite, wave: Sprite) {
-        if (this.done) return;
-        this.view = channelView(ui, root, bottom, price, this.model.cost('rifle').ore, health, wave, () => this.finish());
+    constructor(private feedback: Feedback, start: Exclude<GuideStep, 'hire'> | 'contact' = 'contact') {
+        this.cue = start;
     }
 
-    private show(cue?: Cue) {
+    get waiting() { return this.cue === 'waiting'; }
+    get consoleReveal() {
+        if (this.cue === 'contact' || this.cue === 'waiting' || this.cue === 'call') return 0;
+        return this.cue === 'hire' ? Math.min(1, this.age / 0.18) : 1;
+    }
+    get target(): GuideStep | undefined {
+        switch (this.cue) {
+            case 'hire': case 'research': case 'armor': case 'repair':
+            case 'miner': return this.cue;
+        }
+    }
+    get frozen() { return !!this.target || this.cue === 'reply'; }
+    get done() { return this.cue === 'done'; }
+
+    mount(ui: Visuals, root: Node, bottom: number, targets: Partial<Record<GuideStep, GuideTarget>>,
+        press: (step: GuideStep) => boolean, hold: ButtonHold) {
+        this.view = channelView(ui, root, bottom, targets, press, hold);
+        this.render();
+    }
+
+    private render() {
+        this.view?.(this.cue, this.age, this.frameIndex, this.fromSouth);
+    }
+
+    private show(cue: typeof this.cue) {
         this.cue = cue;
         this.age = 0;
+        this.frameIndex = 0;
+        this.render();
     }
 
-    dismissRequest() {
-        if (this.cue === 'call' || this.cue === 'recruit') this.show();
+    observe(model: Defense) {
+        if (this.frozen || this.done) return;
+        if (model.needsReinforcement) {
+            this.show('hire');
+        } else if (this.waiting && !this.sighted) {
+            const first = model.enemies.find(enemy => !enemy.entering);
+            if (!first) return;
+            this.sighted = true;
+            this.fromSouth = first.y > 0;
+            this.show('call');
+        }
     }
 
-    private finish() {
-        this.done = true;
-        this.view?.(undefined, 0, false);
-        this.view = undefined;
+    completed(step: GuideStep, model: Defense) {
+        if (step !== this.target) return;
+        if (step === 'hire') this.show('reply');
+        else if (!model.levels.armor) this.show('armor');
+        else if (!model.levels.repair) this.show('repair');
+        else this.show('done');
     }
 
-    update(dt: number, visible: boolean) {
-        if (this.done) return;
-        const m = this.model;
-        if (m.finished || m.clearedWaves > 0) return this.finish();
-        if (!visible) {
-            this.view?.(undefined, 0, false);
+    update(dt: number) {
+        const cue = this.cue;
+        if (cue === 'waiting' || cue === 'done') return;
+        this.age += dt;
+        if (!this.target && this.age >= cueDuration) {
+            this.show(cue === 'reply' ? 'done' : 'waiting');
             return;
         }
-        this.age += dt;
-        if (!this.reinforced && m.levels.rifle > 1) {
-            this.reinforced = true;
-            this.show('reply');
-        } else if (this.age >= 3 && this.cue) {
-            this.show(this.cue === 'call' ? 'recruit' : undefined);
-        }
-        // At high speed the opening shot effect can have expired within one render frame.
-        if (!this.fired && this.cue !== 'reply' && (m.kills > 0 || m.effects.some(e => e.type === 'shot'))) {
-            this.fired = true;
-            this.show('defend');
-        }
-        if (this.fired && this.reinforced && !this.cue) return this.finish();
-        const available = !this.reinforced && !m.blockage('rifle');
-        this.view?.(this.cue === 'recruit' && !available ? undefined : this.cue, this.age, available);
+        const frames = messages[cue].frames;
+        const before = this.frameIndex;
+        while (this.frameIndex + 1 < frames.length && frames[this.frameIndex + 1].at <= this.age) this.frameIndex++;
+        const frame = frames[this.frameIndex];
+        if (this.frameIndex !== before && frame.keyDown !== undefined) this.feedback.radioKey(frame.keyDown);
+        this.render();
     }
 }

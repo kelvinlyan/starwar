@@ -130,7 +130,7 @@ test('Technology raises caps independently of unlocked skills. Battles inherit u
     const next = new Defense(() => 0);
     next.applyPermanentUpgrades(profile);
     assert.equal(next.wave, 0);
-    assert.equal(next.population, 1);
+    assert.equal(next.population, 0);
     assert.equal(next.combat.state(carrier), undefined);
     assert.notEqual(battle.unitUpgrades, profile.unitUpgrades);
 });
@@ -535,7 +535,8 @@ test('All 8 top-rank units can fight together in an actual late wave and start a
     battle.levels.capacity = 7;
     battle.ore = 10_000;
     battle.oil = 10_000;
-    for (const k of kinds) if (k !== 'rifle') assert.equal(battle.buy(k), '');
+    for (const k of kinds) assert.equal(battle.buy(k), '');
+    assert.deepEqual(battle.squad.map(unit => unit.kind), kinds);
     battle.wave = 79;
     battle.roundRemaining = 0;
     const startingPopulation = battle.population;
@@ -555,7 +556,8 @@ test('All 8 top-rank units can fight together in an actual late wave and start a
     assert.equal(battle.kills, roster);
     const next = new Defense(() => 0);
     next.applyPermanentUpgrades(profile);
-    assert.equal(next.population, 1);
+    assert.equal(next.population, 0);
+    assert.equal(next.squad.length, 0);
     assert.equal(next.kills, 0);
     assert.equal(next.unitSkillRank('rifle'), 3);
     assert.equal(next.effects.length, 0);

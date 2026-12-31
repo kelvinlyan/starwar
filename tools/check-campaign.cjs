@@ -37,6 +37,11 @@ function reinforce(wave) {
     }
     assert.ok(model.ore >= 0 && model.oil >= 0 && model.population <= model.capacity);
 }
+// Hire the first defender before spending the starting ore on population.
+assert.equal(model.population, 0);
+const startingOre = model.ore;
+assert.equal(model.buy('rifle'), '');
+assert.equal(model.ore, startingOre - 25);
 reinforce(0);
 let peak = 0, wave = 0, cleared = 0, expectedEnemies = 0;
 const bossCounts = { bulwark: 0, reaper: 0, brood: 0 };

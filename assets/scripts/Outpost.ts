@@ -7,6 +7,7 @@ import { accessoryPanel, AccessoryView } from './AccessoryPanel';
 import { ArchiveCollection, archiveEffects, archiveTokenIcon } from './Archives';
 import { archivePanel, ArchiveView } from './ArchivePanel';
 import { BattleScreen } from './BattleScreen';
+import { homeGuide } from './OpeningChannel';
 import { Building, buildings, buildingKeys, buildingUpgrade, camps, offlineHoursLimit, openedCamps, supportEffects } from './Buildings';
 import { CraftReveal } from './CraftReveal';
 import { Feedback } from './Feedback';
@@ -138,6 +139,9 @@ export class Outpost extends Component {
     private testUnlocks = unlockBuildingsAndSentinelsForTesting;
     private profileKey = PROFILE_KEY;
     private openingPending = false;
+    private lesson?: 'upgrade' | 'retry' | 'building';
+    private guideTick?: ReturnType<typeof homeGuide>;
+    private guideButton?: Parameters<typeof homeGuide>[4];
     private passClaims = new Set<string>();
     private passScroll?: ScrollView;
     private reward?: RewardAmounts;
@@ -204,9 +208,7 @@ export class Outpost extends Component {
         this.loading?.destroy();
         this.loading = undefined;
         if (this.openingPending) {
-            this.openingPending = false;
             this.startBattle(true);
-            // The normal profile itself marks first entry, even before wave 1 is cleared.
             if (this.hiddenAt === undefined) this.saveProfile();
         } else this.layout();
     }
@@ -220,6 +222,9 @@ export class Outpost extends Component {
                 return;
             }
             const data = JSON.parse(raw);
+            // Existing profiles predate the mandatory hire and should keep opening on the home screen.
+            this.openingPending = !this.testUnlocks && data.openingPending === true;
+            if (!this.testUnlocks && ['upgrade', 'retry', 'building'].includes(data.lesson)) this.lesson = data.lesson;
             this.feedback.restore(data.preferences);
             if (typeof data.research === 'string') this.profile.restore(data.research);
             this.accessories.restore(data.accessories);
@@ -274,7 +279,8 @@ export class Outpost extends Component {
             sys.localStorage.setItem(this.profileKey, JSON.stringify({
                 research: this.profile.serialize(), units: this.profile.unitUpgrades, daily: this.daily.save, shop,
                 accessories: this.accessories.save, archives: this.archives.save, settlementAds: this.settlementAds,
-                identity, clearedWaves: this.clearedWaves,
+                identity, clearedWaves: this.clearedWaves, openingPending: this.openingPending,
+                lesson: this.lesson,
                 achievements: [...this.achievementClaims],
                 preferences: this.feedback.prefs,
                 blueprints: this.blueprints, bestClearedWave: this.bestClearedWave, passClaims: [...this.passClaims],
@@ -304,6 +310,7 @@ export class Outpost extends Component {
             if (this.daily.refresh() && !this.battle && this.ui) this.layout();
         }
         if (!this.battle) {
+            this.guideTick?.(Math.min(delta, 0.12));
             if (this.upgradeList) {
                 this.upgradeFx.update(delta);
                 this.upgradeHold.update(Math.min(delta, 0.12));
@@ -356,7 +363,7 @@ export class Outpost extends Component {
         if (this.hiddenAt !== undefined) return;
         this.hiddenAt = Date.now();
         this.feedback.suspendMusic(true);
-        this.battle?.pauseForBackground();
+        this.battle?.cancelHeldPurchase();
     }
 
     private onGameShow() {
@@ -367,7 +374,7 @@ export class Outpost extends Component {
         this.daily.refresh();
         this.shop.refresh();
         // Returning during loading must not consume the opening if the assets still need a retry.
-        if (!this.openingPending) this.saveProfile();
+        if (!this.openingPending || this.battle) this.saveProfile();
         if (!this.battle && this.ui) this.layout();
     }
 
@@ -418,6 +425,7 @@ export class Outpost extends Component {
 
     private layout(reset = false) {
         this.upgradeHold.cancel();
+        this.guideTick = this.guideButton = undefined;
         const passPosition = !reset && this.homeTab === '通行证' && this.passScroll
             ? passCursor(this.height - NAV_HEIGHT, this.passScroll.getScrollOffset().y) : undefined;
         const upgradeOffset = !reset && this.homeTab === '升级' ? this.upgradeList?.scroll.getScrollOffset().y ?? 0 : 0;
@@ -463,11 +471,12 @@ export class Outpost extends Component {
     }
 
     private startBattle(showOpening = false) {
+        const retry = !showOpening && this.lesson === 'retry';
         this.playerPanel = undefined;
         this.reward = undefined;
         this.feedback.play('deploy');
         this.lastCleared = this.lastKills = 0;
-        const model = new Defense();
+        const model = showOpening ? Defense.firstBattle() : new Defense();
         const loadout = this.bestClearedWave >= this.requiredWaveForPage('哨兵') ? this.accessories.loadout : [];
         model.applyPermanentUpgrades(this.profile, loadout, this.accessories.levels, this.activeArchiveLevels);
         if (this.testUnlocks) {
@@ -478,10 +487,14 @@ export class Outpost extends Component {
         const bestBefore = this.bestClearedWave;
         this.homeTab = undefined;
         this.battle = new BattleScreen(this.ui, model, {
+            recruitedReinforcement: () => {
+                this.openingPending = false;
+                this.saveProfile();
+            },
             home: loot => {
                 this.saveProfile();
                 this.battle = undefined;
-                this.navigate(undefined, undefined, hasRewards(loot) ? loot : undefined);
+                this.navigate(undefined, undefined, !this.lesson && hasRewards(loot) ? loot : undefined);
             },
             bestWave: () => this.bestClearedWave,
             showSupplyAd: (parent, receive) => this.showRewardAd(parent, receive),
@@ -508,6 +521,10 @@ export class Outpost extends Component {
             },
             opened: () => openedCamps(this.profile.levels, bestBefore, model.clearedWaves),
             inspectCamp: key => {
+                if (this.lesson === 'building') {
+                    this.lesson = undefined;
+                    this.saveProfile();
+                }
                 this.battle = undefined;
                 this.navigate('建筑', key);
             },
@@ -519,6 +536,10 @@ export class Outpost extends Component {
             settle: () => {
                 const loot = model.settlement;
                 this.recordBattleProgress(model);
+                if (showOpening || retry) {
+                    this.lesson = this.bestClearedWave >= systemUnlockWaves.buildings ? 'building'
+                        : showOpening ? 'upgrade' : 'retry';
+                }
                 this.profile.ore += loot.gold;
                 this.blueprints += loot.blueprints;
                 this.accessories.tickets += loot.tickets ?? 0;
@@ -586,6 +607,20 @@ export class Outpost extends Component {
         if (page === '建筑' && this.selectedBuilding) this.makeBuildingDetails(root, this.selectedBuilding);
         if (page === '升级' && this.selectedUnit) this.makeUnitDetails(root, this.selectedUnit);
         if (!page) this.playerPanel?.mount(root, this.height);
+        if (!page && this.guideButton && this.lesson) {
+            const lesson = this.lesson;
+            this.guideTick = homeGuide(ui, root, this.feedback, lesson, this.guideButton, () => {
+                if (lesson === 'retry') this.startBattle();
+                else if (lesson === 'upgrade') {
+                    this.navigate('升级');
+                } else {
+                    this.lesson = undefined;
+                    this.saveProfile();
+                    this.navigate('建筑');
+                }
+                return true;
+            });
+        }
         if (this.reward) showReward(ui, root, this.height, this.reward, () => {
             this.reward = undefined;
             this.rewardFragment = undefined;
@@ -679,7 +714,8 @@ export class Outpost extends Component {
         label(root, `最高回合 ${this.bestClearedWave}`, 287, bestY, 147, 18, INK, true, true, 1);
         const deploy = ui.panel(root, 'deploy', 121, y - 38, 298, 76);
         label(root, '战 斗', 265, y - 1, 171, 30, DARK, true, true);
-        button(root, '战斗', 121, y - 38, 298, 76, () => this.startBattle(), deploy);
+        const hit = button(root, '战斗', 121, y - 38, 298, 76, () => this.startBattle(), deploy);
+        if (this.lesson === 'retry') this.guideButton = { hit, face: deploy };
 
         const links = [
             { title: '任务', icon: 'daily', ready: this.hasDaily || this.hasAchievement },
@@ -720,7 +756,10 @@ export class Outpost extends Component {
             const hasBuilding = tab.title === '建筑' && buildingKeys.some(key =>
                 this.profile.levels[key] === 0 && !this.buildingOffer(key).reason);
             if (hasBuilding || tab.title === '商店' && this.shop.freeDiamondsAvailable) ui.icon(root, 'alert', x + tabWidth - 25, y + 20, 17);
-            button(root, tab.title, x, y, tabWidth, HOME_NAV_HEIGHT, () => this.navigate(tab.title), face);
+            const hit = button(root, tab.title, x, y, tabWidth, HOME_NAV_HEIGHT, () => this.navigate(tab.title), face);
+            if ((this.lesson === 'upgrade' && tab.title === '升级') || (this.lesson === 'building' && tab.title === '建筑')) {
+                this.guideButton = { hit, face };
+            }
         }
     }
 
@@ -1094,6 +1133,8 @@ export class Outpost extends Component {
 
     private makeUpgradePanel(root: Node, navTop: number, offset: number) {
         this.upgradeFx.mount(root);
+        const guided = this.lesson === 'upgrade' ? this.nextGuidedUpgrade() : undefined;
+        if (guided) this.upgradeTab = guided === 'rifle' ? 'recruit' : 'research';
         const research = this.upgradeTab === 'research';
         const model = this.profile;
         const keys = research ? model.permanentResearchOptions(this.bestClearedWave) : model.unitOptions;
@@ -1121,6 +1162,26 @@ export class Outpost extends Component {
             label(root, hint, 270, cy + 59, 458, 16, INK, true, true, 1);
         }
         this.upgradeList = list;
+        if (guided) {
+            const key = guided;
+            const step = key === 'rifle' ? 'trainRifle'
+                : key === 'armor' ? (model.levels.armor ? 'fortifyAgain' : 'fortify')
+                : (model.levels.repair ? 'restoreAgain' : 'restore');
+            this.guideTick = homeGuide(this.ui, root, this.feedback, step, list.purchaseButton(key)!, () => {
+                if (!this.purchasePermanent(key)) return false;
+                if (this.lesson === 'retry') this.back();
+                else if (key !== 'rifle') this.layout(true);
+                return true;
+            });
+        }
+    }
+
+    private nextGuidedUpgrade() {
+        const model = this.profile;
+        const base = (['armor', 'repair'] as const).find(key => model.levels[key] < 2);
+        if (base) return model.blockage(base) ? undefined : base;
+        if ((model.unitUpgrades.rifle ?? 0) < model.unitUpgradeLimit('rifle')
+            && model.ore >= model.unitUpgradeCost('rifle') && !model.unitUnlockReason('rifle')) return 'rifle' as const;
     }
 
     private makeUnitDetails(parent: Node, key: SoldierKind) {
@@ -1137,6 +1198,7 @@ export class Outpost extends Component {
         const failure = unit ? profile.upgradeUnit(key) : profile.buy(key);
         if (failure) return false;
         this.feedback.play('upgrade', 170);
+        if (this.lesson === 'upgrade' && !this.nextGuidedUpgrade()) this.lesson = 'retry';
         this.saveProfile();
         if (!unit && profile.researchComplete(key)) {
             this.layout();

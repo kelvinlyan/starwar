@@ -4,6 +4,7 @@ import type { Defense, Effect } from './Defense';
 const levels = {
     tap: 0.22, deploy: 0.66, upgrade: 0.48, reward: 0.72, burst: 0.16,
     impact: 0.18, notice: 0.57, damage: 0.28, clear: 0.55, lost: 0.5,
+    radioDown: 0.22, radioUp: 0.18,
 };
 type Cue = keyof typeof levels;
 const musicVolumes = { home: 0.3, battle: 0.25 };
@@ -104,6 +105,13 @@ export class Feedback {
         if (now - (this.last.get(key) ?? -Infinity) < gap) return;
         this.last.set(key, now);
         this.source.playOneShot(clip, levels[key]);
+    }
+
+    radioKey(down: boolean) {
+        // A suspended browser audio context would replay every queued key on the first tap.
+        if (typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive === false
+            && !this.musicSource?.playing) return;
+        this.play(down ? 'radioDown' : 'radioUp', 40);
     }
 
     /** Rate limits use wall time so a faster battle never triples the number of simultaneous sounds. */

@@ -27,6 +27,7 @@ function target(options = {}) {
 
 test('Troops station closer to base and wait for a spawned enemy to enter the visible field', () => {
     const game = battle();
+    assert.equal(game.buy('rifle'), '');
     const rifle = game.squad[0];
     near(Math.hypot(rifle.x, rifle.y), 98);
 
@@ -472,7 +473,8 @@ test('Every forecast matches the actual roster, with or without air and enemy-co
 test('Opening monsters attack the base once per second and the base never attacks back', () => {
     const game = battle();
     game.wave = 1;
-    game.squad = [];
+    assert.equal(game.squad.length, 0);
+    assert.equal(game.repair, 0);
     game.enemies = [target({ x: 30, hp: 5, maxHp: 5 })];
     simulate(game, 59 / 60);
     assert.equal(game.hp, 10);
@@ -480,8 +482,25 @@ test('Opening monsters attack the base once per second and the base never attack
     assert.equal(game.hp, 9);
     simulate(game, 1);
     near(game.damageTaken, 2);
+    assert.equal(game.hp, 8);
     assert.equal(game.enemies[0].hp, 5);
     assert.deepEqual(game.combat.breakdown, []);
+});
+
+test('A damaged base stays damaged until research adds health and starts gradual repair', () => {
+    const game = battle();
+    game.attackBase(target({ wave: 1, damage: 2 }), 1);
+    simulate(game, 1);
+    assert.equal(game.hp, 8);
+    const before = game.ore;
+    assert.equal(game.buy('armor'), '');
+    assert.deepEqual([game.hp, game.maxHp, game.repair], [10, 12, 0]);
+    assert.equal(game.buy('repair'), '');
+    near(before - game.ore, 20);
+    assert.equal(game.repair, 0.2);
+    assert.equal(game.hp, 10);
+    simulate(game, 2);
+    near(game.hp, 10.4);
 });
 
 test('The first three boss rounds rotate traits and have release-strength contact damage', () => {
@@ -520,14 +539,14 @@ test('Fresh rifle squads retain completed-round rewards after defeat', () => {
         simulate(game, 0.25);
     }
     assert.equal(game.lost, true);
-    assert.equal(game.clearedWaves, 14);
+    assert.equal(game.clearedWaves, 12);
     assert.equal(game.bossesDefeated, 0);
-    assert.equal(game.settlement.gold, 140);
+    assert.equal(game.settlement.gold, 120);
     assert.equal(game.settlement.blueprints, 2);
     assert.equal(game.settlement.archiveTokens, 1);
     const fresh = battle();
     assert.equal(fresh.wave, 0);
-    assert.equal(fresh.squad.length, 1);
+    assert.equal(fresh.squad.length, 0);
     assert.equal(fresh.kills + fresh.bossesDefeated + fresh.damageTaken, 0);
     assert.deepEqual(fresh.combat.breakdown, []);
     assert.deepEqual(fresh.unitOptions, ['rifle']);
@@ -541,19 +560,49 @@ test('Fresh accounts start without test grants and optionally claim two battle s
     assert.deepEqual([home.accessories.tickets, home.archives.tokens], [0, 1]);
     assert.ok(accessoryKeys.every(key => !home.accessories.level(key)));
     const game = battle();
-    assert.equal(game.adReward.amount, 180);
+    assert.equal(game.adReward.amount, 500);
     assert.equal(game.claimAdReward().kind, 'ore');
-    assert.equal(game.ore, 280);
+    assert.equal(game.ore, 600);
     assert.equal(game.adReward, undefined);
     assert.equal(game.buy('rifle'), '');
     assert.equal(game.adReward, undefined);
     assert.equal(game.buy('miner'), '');
+    assert.equal(game.population, 2);
     simulate(game, openingSeconds + waveSeconds);
+    assert.equal(game.adReward, undefined);
+    assert.equal(game.population, game.capacity);
+    assert.deepEqual([game.settlement.gold, game.settlement.blueprints], [10, 0]);
+    game.wave = 9;
+    assert.equal(game.adReward, undefined);
+    game.startWave();
     const capacity = game.capacity;
     assert.equal(game.claimAdReward().kind, 'capacity');
     assert.equal(game.capacity, capacity + 3);
     assert.equal(game.claimAdReward(), undefined);
-    assert.deepEqual([game.settlement.gold, game.settlement.blueprints], [10, 0]);
+});
+
+test('Wave 25 supplies last ten real seconds independently of fixed rewards', () => {
+    const game = battle({ armor: 10000 });
+    game.wave = 24;
+    assert.equal(game.timedAdReward, undefined);
+    game.startWave();
+    assert.equal(game.timedAdReward.amount, 2000);
+    assert.equal(game.adReward.amount, 500);
+    game.advance(2, 270, 248, 248, false, 5);
+    near(game.supplySeconds, 8);
+    const restored = battle();
+    restored.restore(game.serialize());
+    near(restored.supplySeconds, 8);
+    const before = restored.ore;
+    assert.equal(restored.claimAdReward(true).amount, 2000);
+    assert.equal(restored.claimAdReward(true), undefined);
+    assert.equal(restored.ore, before + 2000);
+    assert.equal(restored.adReward.amount, 500);
+    game.claimAdReward();
+    assert.equal(game.adReward, undefined);
+    assert.equal(game.timedAdReward.amount, 2000);
+    simulate(game, 8);
+    assert.equal(game.claimAdReward(true), undefined);
 });
 
 test('The first armor camp level reveals the anti-air vehicle in both recruitment lists', () => {
@@ -830,6 +879,7 @@ test('Anti-air research changes the next roster and leaves the current roster fi
 
 test('Retired units cannot be recruited or selected as avatars, old saves retain the active roster', () => {
     const game = battle({ base: 5, barracks: 5, tankCamp: 5, airCamp: 5 });
+    assert.equal(game.buy('rifle'), '');
     const state = JSON.parse(game.serialize());
     state.ore = 1234;
     state.freePurchases = ['flamer', 'heavy', 'fighter'];
@@ -853,6 +903,7 @@ test('Heavy aircraft and carriers require six and eight free population respecti
         const game = battle({ base: 4, airCamp: 2, airDamage: 10 });
         game.ore = game.oil = 10000;
         game.levels.capacity = 1;
+        assert.equal(game.buy('rifle'), '');
         if (key === 'fighter2') {
             assert.equal(game.buy('miner'), '');
             assert.equal(game.buy('rifle'), '');
@@ -948,7 +999,8 @@ test('The first event waits for wave 10 to clear, then counts down for three sec
 
 test('Event fades and countdown use real time while combat keeps running at the selected speed', () => {
     for (const speed of [1, 3]) {
-        const game = battle({ base: 3, armor: 10, waveOre: 1, waveOil: 1 });
+        const game = battle({ base: 3, armor: 10, repair: 1, waveOre: 1, waveOil: 1 });
+        assert.equal(game.buy('rifle'), '');
         game.wave = 10;
         game.roundRemaining = 1 / 60;
         game.hp = 2;
@@ -990,10 +1042,9 @@ test('Event fades and countdown use real time while combat keeps running at the 
 
 test('Ordinary rounds last 20 seconds, survive reload, and advance with enemy survivors', () => {
     const game = battle({ armor: 1000 });
-    assert.deepEqual(Array.from(game.squad, unit => unit.kind), ['rifle']);
-    assert.equal(game.population, 1);
+    assert.deepEqual(game.squad, []);
+    assert.equal(game.population, 0);
     assert.equal(game.cost('rifle').ore, 25);
-    game.squad[0].cooldown = openingSeconds + waveSeconds + 1;
     simulate(game, openingSeconds - 1 / 60);
     assert.equal(game.wave, 0);
     assert.equal(game.enemies.length, 0);
@@ -1045,7 +1096,6 @@ test('Shell armor only reduces damage above 50%, and overkill never inflates sta
 test('The hunter takes twice the distance per second at half health', () => {
     const game = battle();
     game.wave = 30;
-    game.squad = [];
     const hunter = target({ boss: 'reaper', kind: 'brute', speed: 25 });
     game.enemies = [hunter];
     simulate(game, 1);
@@ -1058,7 +1108,6 @@ test('The hunter takes twice the distance per second at half health', () => {
 test('The brood mother’s four larvae must be defeated before the next event', () => {
     const game = battle({ base: 2 });
     game.wave = 40;
-    game.squad = [];
     game.enemies = [target({ boss: 'brood', kind: 'brute' })];
     const before = game.ore;
     game.combat.hurt('fighter2', game.boss, 500);
@@ -1087,7 +1136,6 @@ test('The brood mother’s four larvae must be defeated before the next event', 
 test('A delayed artillery kill on the tick of defeat is credited once while the unfinished wave gives no bonus', () => {
     const game = battle();
     game.wave = 14;
-    game.squad = [];
     game.hp = 0.5;
     game.enemies = [target({ hp: 2 }), target({ id: 2, x: 30, damage: 200 })];
     game.combat.echoes.push({ x: 160, y: 0, damage: 10, radius: 20, due: game.time + 1 / 60 });
@@ -1146,7 +1194,6 @@ test('All eight unit shortcuts use the single-level cost curve, respect the cap 
 
 test('Manual objective payout and two-minute cooldown are on the battle clock', () => {
     const game = battle();
-    game.timer = 500;
     game.mission = { kind: 'hireTroop', goal: 1, progress: 0, cooldown: 0 };
     const before = game.ore;
     assert.equal(game.buy('rifle'), '');
@@ -1155,6 +1202,9 @@ test('Manual objective payout and two-minute cooldown are on the battle clock', 
     assert.equal(game.claimObjective(), 75);
     assert.equal(game.claimObjective(), 0);
     assert.equal(game.ore, before + 50);
+    // Invest the reward in a second defender so the base survives the entire cooldown.
+    assert.equal(game.cost('rifle').ore, 100);
+    assert.equal(game.buy('rifle'), '');
     simulate(game, 39 * 3);
     near(game.objective.cooldown, 3);
     simulate(game, 3);
@@ -1303,19 +1353,22 @@ test('Audio settings, missing clips, simultaneous shots and destruction are hand
     fx.play('notice');
     fx.play('reward');
     fx.play('reward', 999999);
+    fx.radioKey(true);
+    fx.radioKey(false);
     const shot = { type: 'shot' };
     fx.combat({ effects: [shot, { type: 'shot' }] });
     fx.combat({ effects: [shot] });
     fx.restore({ sound: false, numbers: 'bad' });
     assert.equal(fx.prefs.numbers, true);
     fx.play('deploy');
+    fx.radioKey(true);
     fx.combat({ effects: [{ type: 'strike' }] });
     fx.restore({ sound: true });
     fx.combat({ effects: [{ type: 'strike' }, { type: 'cannon' }] });
     fx.destroy();
     late();
     fx.play('lost');
-    assert.deepEqual(played, ['sfx/reward', 'sfx/burst', 'sfx/damage']);
+    assert.deepEqual(played, ['sfx/reward', 'sfx/radioDown', 'sfx/radioUp', 'sfx/burst', 'sfx/damage']);
     assert(clips.every(clip => clip.refs === 0));
 });
 
@@ -1501,7 +1554,7 @@ test('Permanent base bonuses stack with the smaller temporary upgrades and survi
     for (const key of keys) assert.ok(profile.permanentResearchOptions(10).includes(key));
     for (const key of keys) assert.equal(profile.buy(key), '');
     assert.equal(profile.hp, 13);
-    assert.deepEqual(keys.map(key => profile.description(key)), ['13', '1.3/s', '3', '3']);
+    assert.deepEqual(keys.map(key => profile.description(key)), ['13', '0.3/s', '3', '3']);
     // Old saves can already have both upgrades at base Lv.2.
     profile.levels.base = 2;
     const game = new Defense(() => 0);
@@ -1513,11 +1566,11 @@ test('Permanent base bonuses stack with the smaller temporary upgrades and survi
     game.oil = 10;
     for (const key of keys) assert.equal(game.buy(key), '');
     assert.deepEqual([game.ore, game.oil, game.hp, game.maxHp], [0, 0, 15, 15]);
-    assert.deepEqual(keys.map(key => game.description(key)), ['15', '1.5/s', '5', '5']);
+    assert.deepEqual(keys.map(key => game.description(key)), ['15', '0.5/s', '5', '5']);
     const restored = new Defense(() => 0);
     restored.restore(game.serialize());
     assert.equal(restored.maxHp, 15);
-    near(restored.repair, 1.5);
+    near(restored.repair, 0.5);
     assert.deepEqual(restored.waveSupply(), { ore: 5, oil: 5 });
     restored.upgradeRandomResearch();
     assert.deepEqual([restored.hp, restored.maxHp], [17, 17]);
@@ -1642,7 +1695,6 @@ test('Accessory loadouts allow five distinct choices and start their clocks afte
 
 test('Mines stun nearby enemies once and nets wait for a visible target', () => {
     const game = readyAccessories(['mine', 'net']);
-    game.squad[0].cooldown = 60;
     const enemy = target({ x: 280, entering: true, speed: 20 });
     game.enemies = [enemy];
     simulate(game, 1 / 60);
@@ -1686,6 +1738,7 @@ test('Sentinel cues preserve cast origins and targets across simulation ticks, t
 test('Higher accessory levels increase mine stun and actual rifle attack frequency', () => {
     function measure(level) {
         const game = readyAccessories(['mine', 'boost'], {}, { mine: level, boost: level });
+        assert.equal(game.buy('rifle'), '');
         simulate(game, 1 / 60);
         const [mine] = game.accessories.fields;
         const enemy = target({ x: mine.x, y: mine.y, hp: 1000, maxHp: 1000 });
@@ -1704,7 +1757,6 @@ test('Higher accessory levels increase mine stun and actual rifle attack frequen
 test('Slow and gravity zones affect movement while destructible barriers intercept ground troops', () => {
     for (const key of ['slow', 'gravity', 'barrier']) {
         const game = readyAccessories([key]);
-        game.squad[0].cooldown = 60;
         simulate(game, 1 / 60);
         const [field] = game.accessories.fields;
         assert.deepEqual(game.accessories.cues, [
@@ -1752,7 +1804,7 @@ test('Resource and repair sentinels use current balances, and the copier repeats
     simulate(rich, dt);
     near(rich.ore, 1_000_000 + rich.oreRate * dt + 2 * 150);
 
-    const damaged = readyAccessories(['heal'], { armor: 45 });
+    const damaged = readyAccessories(['heal'], { armor: 45, repair: 1 });
     damaged.hp = 30;
     simulate(damaged, dt);
     near(damaged.hp, (30 + damaged.repair * dt) * 1.1);
@@ -1764,7 +1816,8 @@ test('Resource and repair sentinels use current balances, and the copier repeats
 });
 
 test('Boost, mirror and chance expire without changing the roster or recruitment costs', () => {
-    const game = readyAccessories(['boost', 'mirror', 'chance']);
+    const game = readyAccessories(['boost', 'mirror', 'chance'], { goldMine: 1 });
+    assert.equal(game.buy('rifle'), '');
     assert.equal(game.buy('rifle'), '');
     const price = game.cost('rifle');
     const squad = [...game.squad];
@@ -1791,7 +1844,8 @@ test('Boost, mirror and chance expire without changing the roster or recruitment
 });
 
 test('Mirrors spawn and idle on their own random starting-ring posts', () => {
-    const game = readyAccessories(['mirror']);
+    const game = readyAccessories(['mirror'], { goldMine: 1 });
+    assert.equal(game.buy('rifle'), '');
     assert.equal(game.buy('rifle'), '');
     const rolls = [0, 0.125, 0, 0.625];
     game.accessories.random = () => rolls.shift() ?? 0;
@@ -1885,6 +1939,7 @@ test('Cooldown reduction excludes itself and ultimate dispatch waits for a compa
     assert.equal(ultimate.remaining, 0);
     assert.deepEqual(game.accessories.cues.map(cue => cue.kind), ['haste']);
     const casts = [];
+    assert.equal(game.buy('rifle'), '');
     unitUltimates.rifle = (soldier, model) => casts.push([soldier, model]);
     try {
         simulate(game, 2 / 60);
@@ -1906,7 +1961,7 @@ function collectionLoader(storage = profileStorage()) {
     });
 }
 
-test('Only a missing normal profile opens directly in battle, once assets are ready', async () => {
+test('New profiles require a successful first hire across restarts, leaving old and test saves alone', async () => {
     const storage = profileStorage();
     const local = collectionLoader(storage);
     const { Outpost } = local('./Outpost');
@@ -1929,69 +1984,514 @@ test('Only a missing normal profile opens directly in battle, once assets are re
     await first.ready;
     assert.deepEqual(first.layouts, ['battle']);
     assert.ok(first.battle.opening);
-    assert.equal(first.battle.model.ore, 100);
+    assert.equal(first.battle.model.ore, 25);
     const saved = JSON.parse(storage.get('cute.upgrades.v1'));
     assert.equal(saved.bestClearedWave, 0);
     assert.equal(JSON.parse(saved.research).inBattle, false);
+    assert.equal(saved.openingPending, true);
+    const retry = launch();
+    await retry.ready;
+    assert.deepEqual(retry.layouts, ['battle']);
+    const screen = retry.battle;
+    screen.refresh = () => {};
+    screen.art = { draw() {} };
+    assert.equal(screen.purchase('rifle'), false);
+    screen.opening.update(3);
+    screen.model.setMapBounds(540, 544, 496);
+    screen.model.advance(20, 270, 248, 248, true, 1, true);
+    screen.opening.observe(screen.model);
+    screen.opening.update(2.5);
+    screen.model.ore = 0;
+    assert.equal(screen.purchase('rifle'), false);
+    assert.equal(JSON.parse(storage.get('cute.upgrades.v1')).openingPending, true);
+    screen.model.ore = 100;
+    assert.equal(screen.purchase('rifle'), true);
+    assert.equal(JSON.parse(storage.get('cute.upgrades.v1')).openingPending, false);
+    const interrupted = JSON.parse(storage.get('cute.upgrades.v1'));
+    interrupted.recoveryPending = true; // Legacy saves must not replay the tutorial.
+    storage.set('cute.upgrades.v1', JSON.stringify(interrupted));
     const returning = launch();
     await returning.ready;
     assert.deepEqual(returning.layouts, ['home']);
     assert.equal(returning.profile.ore, 500);
-    first.battle.actions.home({});
-    first.startBattle();
-    assert.equal(first.battle.opening, undefined);
+    returning.startBattle();
+    assert.equal(returning.battle.opening, undefined);
+    assert.equal(returning.battle.recoveryPending, false);
+    assert.equal(returning.battle.model.population, 0);
+    assert.equal(returning.battle.model.levels.rifle, 0);
+    assert.equal(returning.battle.model.cost('rifle').ore, 25);
+    returning.battle.model.wave = 2;
+    returning.battle.checkRecovery();
+    assert.equal(returning.battle.opening, undefined);
+    delete saved.openingPending;
+    delete saved.recoveryPending;
+    storage.set('cute.upgrades.v1', JSON.stringify(saved));
+    const legacy = launch();
+    await legacy.ready;
+    assert.deepEqual(legacy.layouts, ['home']);
+    legacy.startBattle();
+    assert.equal(legacy.battle.recoveryPending, false);
     const testing = launch(true);
     await testing.ready;
     assert.deepEqual(testing.layouts, ['home']);
 });
 
-test('Opening radio waits for a successful hire, then gives the reply time before the first-fire hint', () => {
-    const { OpeningChannel } = collectionLoader()('./OpeningChannel');
-    const game = battle();
-    const channel = new OpeningChannel(game);
-    let frame;
-    channel.view = (cue, age, highlight) => { frame = [cue, highlight]; };
-    channel.update(1, true);
-    assert.deepEqual(frame, ['call', true]);
-    channel.update(5, false);
-    assert.deepEqual(frame, [undefined, false]);
-    channel.update(1, true);
-    assert.deepEqual(frame, ['call', true]);
-    channel.update(1, true);
-    assert.deepEqual(frame, ['recruit', true]);
-    assert.equal(game.buy('rifle'), '');
-    channel.update(0, true);
-    assert.deepEqual(frame, ['reply', false]);
-    game.effects.push({ type: 'shot', source: 'rifle' });
-    channel.update(0.5, true);
-    assert.deepEqual(frame, ['reply', false]);
-    game.effects.length = 0;
-    game.kills = 1;
-    channel.update(2.5, true);
-    assert.deepEqual(frame, ['defend', false]);
-    channel.update(3, true);
-    assert.deepEqual(frame, [undefined, false]);
-    assert.ok(channel.done);
+test('First settlement, base and rifle upgrades and building unlock resume across restarts', () => {
+    const storage = profileStorage();
+    const { Outpost } = collectionLoader(storage)('./Outpost');
+    function loadHome() {
+        const home = new Outpost();
+        home.layout = () => {};
+        home.loadProfile();
+        return home;
+    }
+    let home = loadHome();
+    home.startBattle(true);
+    home.battle.actions.recruitedReinforcement();
+    home.battle.model.wave = 7;
+    home.battle.model.hp = 0;
+    home.battle.actions.settle();
+    assert.equal(home.bestClearedWave, 6);
+    assert.equal(home.profile.ore, 560);
+    for (const key of ['armor', 'armor', 'repair', 'repair']) {
+        home = loadHome();
+        assert.equal(home.lesson, 'upgrade');
+        assert.equal(home.nextGuidedUpgrade(), key);
+        assert.ok(home.purchasePermanent(key));
+    }
+    assert.equal(home.profile.ore, 504);
+    for (const price of [100, 125, 150]) {
+        home = loadHome();
+        assert.equal(home.lesson, 'upgrade');
+        assert.equal(home.nextGuidedUpgrade(), 'rifle');
+        assert.equal(home.profile.unitUpgradeCost('rifle'), price);
+        assert.ok(home.purchasePermanent('rifle'));
+    }
+    home = loadHome();
+    assert.equal(home.lesson, 'retry');
+    assert.equal(home.profile.unitUpgrades.rifle, 3);
+    assert.equal(home.profile.ore, 129);
+    assert.equal(home.nextGuidedUpgrade(), undefined);
+    home.startBattle();
+    assert.equal(home.battle.opening, undefined);
+    assert.equal(home.battle.recoveryPending, false);
+    assert.equal(home.battle.model.unitUpgrades.rifle, 3);
+    assert.equal(home.battle.model.hp, 16);
+    near(home.battle.model.repair, 0.6);
+    home.battle.model.wave = 10;
+    home.battle.model.hp = 0;
+    home.battle.actions.settle();
+    home = loadHome();
+    assert.equal(home.lesson, 'retry');
+    assert.equal(home.bestClearedWave, 9);
+    home.startBattle();
+    home.battle.model.wave = 11;
+    home.battle.model.hp = 0;
+    home.battle.actions.settle();
+    home = loadHome();
+    assert.equal(home.bestClearedWave, 10);
+    assert.equal(home.lesson, 'building');
 });
 
-test('Opening marker respects affordability and expires after the first round without inventing a second soldier', () => {
+test('Radio pauses for punctuation, waits for sighting, then requires an explicit hire without replaying keys', () => {
     const { OpeningChannel } = collectionLoader()('./OpeningChannel');
+    const keys = [];
+    const channel = new OpeningChannel({ radioKey: down => keys.push(down) });
+    const tick = seconds => {
+        for (let i = 0; i < seconds * 60; i++) channel.update(1 / 60);
+    };
+    tick(0.4);
+    assert.deepEqual(keys, [true, false, true]);
+    tick(3);
+    assert.equal(channel.waiting, true);
+    assert.equal(channel.frozen, false);
+    assert.equal(keys.length, '指挥官这里是月背哨站附近十二座哨站都失联了'.length);
+    const contactKeys = keys.length;
+    tick(30);
+    const model = battle();
+    channel.completed('hire', model);
+    assert.equal(channel.waiting, true);
+    model.enemies.push(target({ entering: true }));
+    channel.observe(model);
+    assert.ok(channel.waiting);
+    model.enemies[0].entering = false;
+    channel.observe(model);
+    assert.equal(channel.frozen, false);
+    tick(0.5);
+    assert.equal(keys.length, contactKeys + 2, 'the ellipsis after 等等 is silent');
+    assert.equal(channel.target, undefined);
+    tick(3);
+    channel.observe(model);
+    assert.ok(channel.waiting);
+    assert.equal(channel.target, undefined);
+    for (const hp of [9, 8]) {
+        model.hp = hp;
+        channel.observe(model);
+        assert.equal(channel.frozen, false);
+    }
+    model.hp = 7;
+    channel.observe(model);
+    assert.ok(channel.frozen && channel.target === 'hire');
+    tick(2);
+    const count = keys.length;
+    channel.update(0);
+    tick(90);
+    assert.equal(keys.length, count);
+    assert.equal(channel.target, 'hire');
+    channel.completed('hire', model);
+    assert.equal(channel.target, undefined);
+    tick(2.5);
+    assert.equal(channel.frozen, true);
+    assert.ok(keys.length > count);
+    tick(0.6);
+    assert.equal(channel.done, true);
+    assert.equal(channel.frozen, false);
+});
+
+function openingBattle(height, model = battle(), showOpening = true) {
+    const local = collectionLoader();
+    const { BattleScreen } = local('./BattleScreen');
+    const screen = new BattleScreen({}, model, { recruitedReinforcement() {} },
+        { radioKey() {}, play() {}, combat() {}, prefs: {} }, () => {}, showOpening);
+    // Only replace rendering. Use the real camera bounds, simulation, input gate and purchase code.
+    Object.assign(screen, { art: { draw() {}, drawSmoke() {}, drawDeployments() {} }, fieldControls: {}, statusPanel: { update() {} }, refresh() {},
+        mountGuide() {}, tabs: { select() {} }, lists: { research: { container: {} }, recruit: { container: {} } } });
+    sizeOpening(screen, height);
+    return screen;
+}
+
+function sizeOpening(screen, height) {
+    screen.fieldBottom = height - 386;
+    screen.centerY = (78 + screen.fieldBottom) / 2;
+    const north = screen.centerY - 54;
+    screen.model.setMapBounds(540, north * 2, (screen.fieldBottom - screen.centerY) * 2);
+}
+
+test('An undefended first battle follows the ordinary march and counts only paid recruits', () => {
+    const screen = openingBattle(960);
+    const model = screen.model;
+    const ordinary = battle();
+    ordinary.setMapBounds(540, 544, 496);
+    assert.equal(model.population, 0);
+    assert.equal(model.squad.length, 0);
+    assert.equal(model.levels.rifle, 0);
+    assert.equal(model.capacity, 2);
+    assert.equal(model.cost('rifle').ore, 25);
+    assert.equal(ordinary.population, 0);
+    for (let i = 0; i < 60; i++) {
+        screen.update(0.1);
+        simulate(ordinary, 0.1);
+        if (i === 0) assert.equal(model.enemies.length, 1);
+        if (i === 20) sizeOpening(screen, 960);
+        assert.deepEqual(model.enemies, ordinary.enemies);
+        assert.equal(model.enemies.length + model.remaining, 20);
+        near(model.timer, ordinary.timer);
+    }
+    assert.equal(model.buy('rifle'), '');
+    assert.equal(model.cost('rifle').ore, 100);
+    const restored = battle();
+    restored.restore(model.serialize());
+    assert.equal(restored.population, 1);
+    assert.equal(restored.cost('rifle').ore, 100);
+});
+
+for (const height of [890, 960, 1170]) {
+    test('Seeded tutorial reaches the repair lesson at 2 HP at height ' + height, () => {
+        const game = Defense.firstBattle();
+        game.applyPermanentUpgrades(new Defense());
+        const half = (height - 386 - 78) / 2;
+        game.setMapBounds(540, 2 * (half + 24), 2 * half);
+        const advance = () => game.advance(0.12, 270, half, half, true, 5, true);
+        while (game.hp > 7 && game.time < 23) advance();
+        assert.equal(game.hp, 7);
+        assert.equal(game.buy('rifle'), '');
+        while (!game.finished && !game.clearedWaves && game.time < 26) advance();
+        assert.equal(game.hp, 2);
+        assert.equal(game.damageTaken, 8);
+        assert.equal(game.buy('armor'), '');
+        assert.equal(game.hp, 4);
+    });
+
+    test('Reaching 7 HP freezes the undefended outpost until a successful hire at height ' + height, () => {
+        const screen = openingBattle(height);
+        const model = screen.model;
+        const step = () => screen.update(0.12);
+        let seen = false;
+        while (!screen.opening.frozen && model.time < 22) {
+            assert.equal(screen.purchase('rifle'), false);
+            assert.ok(model.damageTaken < 3);
+            assert.equal(model.population, 0);
+            assert.ok(model.hp > 7);
+            if (model.enemies.some(e => !e.entering)) seen = true;
+            step();
+        }
+        assert.ok(seen);
+        assert.ok(screen.opening.frozen && screen.opening.target === 'hire');
+        assert.equal(model.hp, 7);
+        assert.equal(model.damageTaken, 3);
+        assert.ok(model.effects.some(e => e.type === 'strike'));
+        assert.equal(model.enemies.length + model.remaining, 20);
+        assert.equal(model.kills, 0);
+        const snapshot = () => [model.time, model.roundRemaining, model.hp, model.ore, model.oil,
+            model.enemies.map(e => [e.x, e.y]), model.squad.map(u => [u.x, u.y])];
+        const atSight = snapshot();
+        for (let i = 0; i < 1000; i++) step();
+        screen.cancelHeldPurchase();
+        assert.equal(screen.paused, false);
+        assert.equal(screen.purchase('miner'), false);
+        assert.deepEqual(snapshot(), atSight);
+        assert.equal(screen.purchase('rifle'), true);
+        assert.equal(screen.purchase('rifle'), false);
+        assert.equal(model.levels.rifle, 1);
+        assert.equal(model.population, 1);
+        assert.equal(model.squad.length, 1);
+        assert.equal(model.cost('rifle').ore, 100);
+        near(model.ore, atSight[3] - 25);
+        const atHire = snapshot();
+        for (let i = 0; i < 24; i++) step();
+        assert.deepEqual(snapshot(), atHire);
+        step();
+        assert.equal(screen.opening, undefined);
+        assert.ok(model.time > atSight[0]);
+        for (let i = 0; i < 20 && !model.kills; i++) step();
+        assert.ok(model.kills > 0);
+        assert.equal(model.enemies.length + model.kills + model.remaining, 20);
+        assert.equal(screen.purchase('miner'), true);
+    });
+}
+
+test('Returning from background resumes active combat and preserves manual pause', () => {
+    const { Outpost } = collectionLoader()('./Outpost');
+    const root = new Outpost();
+    root.saveProfile = () => {};
+    const screen = root.battle = openingBattle(960);
+    screen.opening = undefined;
+    for (const paused of [false, true]) {
+        screen.paused = paused;
+        const before = screen.model.time;
+        root.onGameHide();
+        root.update(10);
+        assert.equal(screen.model.time, before);
+        root.onGameShow();
+        assert.equal(screen.paused, paused);
+        root.update(0.1);
+        near(screen.model.time, before + (paused ? 0 : 0.1));
+    }
+});
+
+test('Tutorial has no supply offers and ordinary battles still wait for the ad', () => {
+    const screen = openingBattle(960);
+    assert.equal(screen.claimSupply(), false);
+    screen.opening = undefined;
+    assert.equal(screen.claimSupply(), false);
+    const first = Defense.firstBattle();
+    assert.equal(first.ore, 25);
+    assert.equal(first.objective.label, '击杀25个敌人');
+    assert.equal(first.objective.ore, 150);
+    assert.equal(first.objective.goal, 25);
+    assert.equal(first.objective.progress, 0);
+    assert.equal(first.adReward, undefined);
+    first.wave = 24;
+    first.startWave();
+    assert.equal(first.timedAdReward, undefined);
+    assert.equal(first.adReward, undefined);
+    const { BattleScreen } = collectionLoader()('./BattleScreen');
+    let receive;
+    const ordinary = new BattleScreen({}, battle(), {
+        showSupplyAd(root, callback) { receive = callback; return { activeInHierarchy: true }; },
+    }, { play() {} }, () => {});
+    ordinary.refresh = () => {};
+    ordinary.claimSupply();
+    assert.equal(ordinary.model.ore, 100);
+    receive();
+    receive();
+    assert.equal(ordinary.model.ore, 600);
+});
+
+test('Population upgrades start at 100 minerals and increase by 250 each time', () => {
     const game = battle();
-    const channel = new OpeningChannel(game);
-    const frames = [];
-    channel.view = (cue, age, highlight) => frames.push([cue, highlight]);
-    game.ore = 0;
-    assert.ok(game.buy('rifle'));
-    channel.update(3, true);
-    assert.deepEqual(frames.at(-1), [undefined, false]);
-    game.ore = 25;
-    channel.update(0, true);
-    assert.deepEqual(frames.at(-1), ['recruit', true]);
-    game.wave = 2;
-    channel.update(0, true);
-    assert.deepEqual(frames.at(-1), [undefined, false]);
-    assert.ok(channel.done);
-    assert.equal(game.levels.rifle, 1);
+    game.ore = 1050;
+    for (const ore of [100, 350, 600]) {
+        assert.deepEqual(game.cost('capacity'), { ore, oil: 0 });
+        assert.equal(game.buy('capacity'), '');
+    }
+    assert.equal(game.ore, 0);
+    assert.equal(game.capacity, 17);
+});
+
+test('Full population gives one temporary notice for troops and miners without charging ore', () => {
+    const screen = openingBattle(960);
+    screen.opening = undefined;
+    screen.populationNotice = { active: false };
+    const m = screen.model;
+    m.ore = 5000;
+    for (let i = 0; i < 2; i++) assert.ok(screen.purchase('miner'));
+    for (const key of ['rifle', 'miner']) {
+        const ore = m.ore;
+        assert.equal(m.blockage(key), '人口不足，请升级人口上限！');
+        assert.equal(screen.purchase(key), false);
+        assert.ok(screen.populationNotice.active);
+        assert.equal(m.ore, ore);
+        screen.update(1.6);
+        assert.equal(screen.populationNotice.active, false);
+    }
+    screen.purchase('rifle');
+    assert.ok(screen.purchase('capacity'));
+    assert.equal(screen.populationNotice.active, false);
+    assert.ok(screen.purchase('rifle'));
+});
+
+test('First clear stops at the wave boundary even at 5x until both base upgrades are purchased', () => {
+    const m = Defense.firstBattle();
+    m.applyPermanentUpgrades(new Defense());
+    assert.equal(m.roundRemaining, 3);
+    assert.equal(m.waveProgress, 0);
+    assert.equal(battle().roundRemaining, 5);
+    const screen = openingBattle(960, m);
+    for (let i = 0; i < 180 && !screen.opening.frozen; i++) screen.update(0.12);
+    assert.ok(screen.guideTap('hire'));
+    for (let i = 0; i < 26; i++) screen.update(0.12);
+    assert.equal(screen.opening, undefined);
+    screen.speed = 5;
+    while (!screen.opening && m.time < 27 && !m.finished) screen.update(0.12);
+    near(m.time, 23);
+    assert.equal(m.clearedWaves, 1);
+    assert.equal(screen.opening.target, 'research');
+    assert.equal(m.repair, 0);
+    const { hp, maxHp, ore } = m;
+    assert.ok(hp < maxHp);
+    assert.equal(screen.purchase('armor'), false);
+    assert.ok(screen.guideTap('research'));
+    assert.equal(screen.tab, 'research');
+    assert.equal(screen.opening.target, 'armor');
+    assert.equal(screen.guideTap('repair'), false);
+    assert.equal(screen.purchase('rifle'), false);
+    assert.ok(screen.guideTap('armor'));
+    assert.equal(screen.opening.target, 'repair');
+    assert.equal(screen.purchase('armor'), false);
+    for (let i = 0; i < 200; i++) screen.update(0.1);
+    near(m.time, 23);
+    near(m.ore, ore - 10);
+    near(m.hp, hp + 2);
+    assert.equal(m.maxHp, maxHp + 2);
+    assert.equal(screen.recoveryPending, true);
+    assert.ok(screen.guideTap('repair'));
+    assert.equal(screen.guideTap('repair'), false);
+    near(m.ore, ore - 20);
+    near(m.repair, 0.2);
+    assert.equal(screen.tab, 'research');
+    screen.update(0.1);
+    screen.switchTab('recruit');
+    assert.equal(screen.tab, 'recruit');
+    assert.equal(screen.purchase('miner'), false);
+    assert.equal(screen.purchase('capacity'), false);
+    screen.switchTab('research');
+    assert.equal(screen.purchase('base'), false);
+    let payout = 0;
+    screen.refresh = () => { payout += m.claimObjective(); };
+    for (let i = 0; i < 130 && !screen.opening; i++) {
+        if (m.kills < 25) assert.equal(m.minerLessonUnlocked, false);
+        screen.update(0.1);
+    }
+    assert.equal(m.objective.progress, 25);
+    assert.equal(payout, 150);
+    assert.ok(m.minerLessonUnlocked);
+    assert.equal(screen.tab, 'recruit');
+    assert.equal(screen.opening.target, 'miner');
+    assert.equal(screen.guideTap('capacity'), false);
+    const beforeMiner = m.ore;
+    assert.ok(screen.guideTap('miner'));
+    near(m.ore, beforeMiner - 75);
+    assert.equal(m.oreRate, 2);
+    assert.equal(m.population, 2);
+    screen.update(0);
+    assert.equal(screen.opening, undefined);
+    screen.populationNotice = { active: false };
+    assert.equal(screen.purchase('rifle'), false);
+    assert.ok(screen.populationNotice.active);
+    near(m.ore, beforeMiner - 75);
+    const time = m.time;
+    screen.update(1.4);
+    assert.ok(m.time > time);
+    assert.ok(screen.populationNotice.active);
+    screen.update(0.1);
+    assert.equal(screen.populationNotice.active, false);
+    m.ore += 500;
+    assert.ok(screen.purchase('capacity'));
+    assert.ok(screen.purchase('rifle'));
+    assert.equal(m.population, 3);
+    assert.equal(screen.recoveryPending, false);
+    screen.speed = 1;
+    screen.update(0.1);
+    assert.equal(screen.opening, undefined);
+    assert.ok(screen.fieldControls.active);
+    assert.ok(m.hp > 0);
+});
+
+test('Adequate reserves allow both guided purchases without a supply prompt', () => {
+    const screen = openingBattle(960);
+    screen.opening = undefined;
+    screen.model.buy('rifle');
+    screen.model.ore += 500;
+    screen.model.wave = 2;
+    screen.checkRecovery();
+    for (const key of ['research', 'armor', 'repair', 'miner']) {
+        if (key === 'miner') screen.update(0);
+        assert.equal(screen.opening.target, key);
+        assert.ok(screen.guideTap(key));
+    }
+    assert.equal(screen.model.capacity, 2);
+    assert.equal(screen.model.ore, 480);
+    screen.update(0);
+    screen.populationNotice = { active: false };
+    assert.ok(screen.purchase('capacity'));
+    screen.model.ore = 50000;
+    for (let i = 0; i < 5; i++) assert.ok(screen.purchase('miner'));
+    assert.equal(screen.purchase('rifle'), false);
+    assert.ok(screen.populationNotice.active);
+    assert.equal(screen.recoveryPending, false);
+});
+
+test('A full squad before the miner lesson leaves expansion to the player', () => {
+    const m = Defense.firstBattle();
+    const screen = openingBattle(960, m);
+    screen.opening = undefined;
+    m.wave = 2;
+    m.hp = 2;
+    m.buy('rifle');
+    m.ore += 500;
+    screen.checkRecovery();
+    for (const key of ['research', 'armor', 'repair']) assert.ok(screen.guideTap(key));
+    screen.update(0);
+    assert.ok(screen.purchase('repair'));
+    screen.switchTab('recruit');
+    assert.ok(screen.purchase('rifle'));
+    screen.switchTab('research');
+    screen.update(0.1);
+    assert.equal(screen.opening, undefined);
+    m.advanceObjective('kills', 24);
+    assert.equal(m.claimObjective(), 0);
+    assert.equal(m.minerLessonUnlocked, false);
+    m.advanceObjective('kills', 1);
+    assert.equal(m.claimObjective(), 150);
+    screen.update(0.1);
+    assert.equal(screen.opening, undefined);
+    assert.equal(m.capacity, 2);
+    assert.equal(screen.recoveryPending, false);
+});
+
+test('Ordinary battles never interrupt play for research or a second hire', () => {
+    const screen = openingBattle(960, battle(), false);
+    const m = screen.model;
+    assert.equal(screen.opening, undefined);
+    assert.ok(screen.purchase('rifle'));
+    m.ore = 500;
+    m.wave = 2;
+    screen.update(0.1);
+    assert.equal(screen.opening, undefined);
+    assert.equal(screen.recoveryPending, false);
+    assert.equal(m.levels.rifle, 1);
+    assert.ok(screen.purchase('rifle'));
 });
 
 test('Default startup ignores test grants and saves normal progress separately from test and original profiles', () => {
@@ -2029,8 +2529,10 @@ test('Default startup ignores test grants and saves normal progress separately f
     assert.equal(home.homeTab, undefined);
     home.startBattle();
     const game = home.battle.model;
-    assert.deepEqual([game.ore, game.oil, game.oilUnlocked, game.population, game.capacity], [100, 0, false, 1, 3]);
-    assert.deepEqual(game.squad.map(unit => unit.kind), ['rifle']);
+    assert.deepEqual([game.ore, game.oil, game.oilUnlocked, game.population, game.capacity], [100, 0, false, 0, 2]);
+    assert.deepEqual(game.squad, []);
+    assert.equal(game.repair, 0);
+    assert.equal(game.cost('rifle').ore, 25);
     assert.deepEqual(game.accessories.slots, []);
     assert.deepEqual(game.researchOptions, ['base', 'armor', 'repair']);
     home.blueprints = 57;
@@ -2395,6 +2897,7 @@ test('Archive production, formation speed and boss recharge stack with the activ
         { cooldown: 5, bossRecharge: 2, combinedArms: 5, mineralRate: 5 });
     near(game.oreRate, 2.8);
     near(game.oilRate, 1);
+    assert.equal(game.buy('rifle'), '');
     const gear = game.accessories;
     near(gear.speed(game.squad[0]), 1);
     game.levels.tank = 2;

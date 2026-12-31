@@ -5,12 +5,12 @@
 ## 战斗界面
 
 <p>
-  <img src="start.png" width="30%" alt="开局准备，人口 1/3，石油未解锁">
+  <img src="start.png" width="30%" alt="开局准备，人口 0/2，石油未解锁">
   <img src="research.png" width="30%" alt="基地 Lv.3 的局内研究">
   <img src="countdown.png" width="30%" alt="第 10 回合清场后的情报倒计时">
 </p>
 
-- [新档开场动图](opening-channel.webp)展示一号求援、点击机枪兵价格、二号应答和首次开火。已有存档可用独立的浏览器隐私窗口打开 Creator 预览地址，保留原存档。
+- [新档开场动图](opening-channel.webp)展示哨站通讯、虫群逼近、基地受伤、雇佣机枪兵，以及守住第 1 回合后的基地加固与回血引导。要听电报按键声，可用浏览器隐私窗口打开 Creator 预览地址，体验独立新档。
 - [战斗准备](start.png) · [长屏准备](tall-battle.png) · [雇佣](battle.png) · [研究](research.png) · [暂停](pause.png)
 - [自动情报动图](event-transition.webp)展示第 10 回合清场到第 11 回合开始。弹窗在战场中央淡入淡出，部队继续行动。点左上角可打开[情报详情](event.png)。
 - [按钮反馈](button-feedback.webp)展示价格按钮的亮边和光线。[失守动画](base-defeat.webp)展示部队倒下、基地爆炸和结算。

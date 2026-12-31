@@ -434,11 +434,11 @@ export class Visuals {
             const face = this.panel(parent, 'steel', x, y, width, height);
             const symbol = this.icon(parent, icon, left + 17, y + 29, 34);
             const text = label(parent, title, x + width / 2 + 22, y + 29, 126, 21, INK, true, true);
-            button(parent, title + '页卡', x, y - 3, width, height + 6, () => {
+            const hit = button(parent, title + '页卡', x, y - 3, width, height + 6, () => {
                 if (index === selected) return false;
                 onSelect(index);
             }, face);
-            return { face, text, symbol, icon };
+            return { hit, face, text, symbol, icon };
         });
         const select = (active: number) => {
             selected = active;
@@ -449,7 +449,7 @@ export class Visuals {
             });
         };
         select(selected);
-        return select;
+        return { select, controls };
     }
 
     dialogTitle(parent: Node, title: string, x: number, y: number, width: number) {
