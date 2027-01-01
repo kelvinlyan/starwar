@@ -40,14 +40,15 @@
 
 新档使用 `Rewards.startingWallet`。[Outpost.ts](../assets/scripts/Outpost.ts) 内的 `unlockBuildingsAndSentinelsForTesting` 默认关闭。普通模式只读写 `cute.upgrades.v1`，不会导入或覆盖 `cute.upgrades.v1.test-unlocks` 的全解锁测试进度。没有普通存档时按[新档资源](gameplay.md#局外资源)初始化。
 
-页面门槛统一取自 `Defense.ts` 的 `systemUnlockWaves`，建筑、哨兵、档案分别要求单局守住 10、50、80 回合。档案解锁前仍可获得密钥，`Outpost.activeArchiveLevels` 会为战斗和哨兵冷却显示提供空等级，原有档案进度保留。
+页面与掉落门槛统一取自 `Rewards.ts` 的 `systemUnlockWaves`。建筑、哨兵、档案分别要求单局守住 10、50、80 回合。战斗开始时保存此前的单局纪录，解锁当回合开始掉落，之前的回合不补发。解锁前 `Outpost.activeArchiveLevels` 为战斗和哨兵冷却显示提供空等级，原有档案进度保留。
 
 | 字段 | 内容 |
 | --- | --- |
 | `research` | `profile.serialize()` 生成的 JSON 字符串，包含永久研究、建筑和金币等。内部格式当前为 11，`Defense.restore` 处理 1～11 版。读取旧档时忽略局外石油字段 |
 | `units`、`blueprints` | 各兵种永久等级和图纸余额 |
 | `accessories` | 芯片、哨兵等级、碎片、装配与每日制作次数 |
-| `archives` | 密钥、档案等级、碎片和每日破译次数。缺少此字段时用初始密钥数 |
+| `archives` | 密钥、档案等级、碎片和每日破译次数 |
+| `giftsThrough` | 已核算解锁赠品的最高回合。新档从 0 开始，旧档缺少此字段时视为建号时已领取图纸和密钥 |
 | `identity`、`clearedWaves`、`bestClearedWave` | 头像和昵称、累计回合、单局最高回合。旧档缺少累计值时以最高回合为起点 |
 | `daily`、`shop`、`settlementAds` | 每日任务、商店库存和结算翻倍次数按设备本地日期刷新。钻石余额保存在 `shop` 中，跨日保留 |
 | `achievements`、`passClaims` | 成就和通行证领取记录。通行证免费与广告分开记录 |
@@ -122,7 +123,13 @@
 | `npm run check:campaign` | 满级部队模拟 1,000 回合，核对出怪、首领、击杀、残敌和伤害统计 |
 | `npm run check:journey` | 从新档开始反复战斗、结算和升级，按实际解锁条件使用哨兵、档案，记录第 20、30、50、80、100 回合首次通关进度 |
 
-新档模拟默认使用种子 111，达到第 100 回合或打满 125 局时停止。运行 `node tools/check-journey.cjs 111 --idle` 可在每 5 局后按离线上限计入最多 8 小时金币，改用 `--ads` 可测试前 3 次有金币奖励的结算翻倍。升级价格和加成见[升级数值对照](upgrade-balance.md)。
+`check:journey` 默认使用种子 111，达到第 100 回合或打满 125 局时停止。运行 `node tools/check-journey.cjs 111 --idle` 可在每 5 局后按离线上限计入最多 8 小时金币，改用 `--ads` 可测试前 3 次有金币奖励的结算翻倍。升级价格和加成见[升级数值对照](upgrade-balance.md)。
+
+[每天 6 局的成长模拟](daily-progression.md)从首战开始，领取免费奖励，按离线时长和加工场等级结算。该模拟不使用广告，也不涉及正式存档。参数依次为天数、种子、策略和可选的目标回合。
+
+- `node tools/simulate-days.cjs 18 111 balanced 200` 记录首次守住 200 回合的日期和局次。`lineup` 保存当时的兵力、伤害与击杀统计、采集车、人口和上阵哨兵。达到目标后立即停下，只汇总此前已完成的整天。
+- `node tools/simulate-days.cjs 30 111 balanced` 完整模拟 180 局，每局直到战败或通关。进度写到标准错误，标准输出是含逐日收入、余额、建筑、研究与各局回合的 JSON。后期单局可达 1,000 回合，完整模拟耗时较长。
+- `balanced` 为均衡养成，`economy` 优先提升收益，`firepower` 优先提升火力，`rifle` 限制战斗单位为机枪兵。
 
 在 Creator 中预览时可按以下路径复核界面与交互。
 

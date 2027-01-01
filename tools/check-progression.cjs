@@ -509,9 +509,9 @@ test('A damaged base stays damaged until research adds health and starts gradual
     near(game.hp, 10.4);
 });
 
-test('The first three boss rounds rotate traits and have release-strength contact damage', () => {
+test('The first three boss rounds rotate traits and retain their contact damage', () => {
     for (const [wave, boss, hp, damage] of [
-        [20, 'bulwark', 2430, 14], [30, 'reaper', 7800, 22.5], [40, 'brood', 17850, 26],
+        [20, 'bulwark', 990, 14], [30, 'reaper', 1900, 22.5], [40, 'brood', 8400, 26],
     ]) {
         const plan = planWave(wave, false, false);
         const enemy = enemyAt(plan, plan.pack);
@@ -520,6 +520,26 @@ test('The first three boss rounds rotate traits and have release-strength contac
         game.wave = wave;
         game.attackBase({ ...enemy, wave }, 1);
         near(game.maxHp - game.hp, damage);
+    }
+});
+
+test('Boss checkpoints stop at 200 without amplifying adjacent rosters or later waves', () => {
+    const stats = wave => {
+        const plan = planWave(wave, true, false);
+        const boss = enemyAt(plan, plan.pack);
+        return { normal: enemyAt(plan, 0).hp, hp: boss.hp / bosses[boss.boss].health };
+    };
+    for (const [wave, normal, base, peak] of [
+        [100, 3500, 640_000, 1.6], [120, 12500, 15_000_000, 2], [140, 36000, 110_000_000, 2],
+        [160, 85000, 460_000_000, 2.1], [180, 150000, 820_000_000, 2], [200, 215000, 1_400_000_000, 10],
+    ]) {
+        assert.equal(stats(wave).normal, normal);
+        near(stats(wave).hp, base * peak);
+    }
+    assert(stats(190).hp < stats(200).hp / 2);
+    assert(stats(210).hp < stats(200).hp / 2);
+    for (let wave = 210; wave <= finalWave; wave += 10) {
+        assert(stats(wave).hp < stats(200).hp);
     }
 });
 
@@ -545,11 +565,9 @@ test('Fresh rifle squads retain completed-round rewards after defeat', () => {
         simulate(game, 0.25);
     }
     assert.equal(game.lost, true);
-    assert.equal(game.clearedWaves, 12);
+    assert.equal(game.clearedWaves, 16);
     assert.equal(game.bossesDefeated, 0);
-    assert.equal(game.settlement.gold, 120);
-    assert.equal(game.settlement.blueprints, 2);
-    assert.equal(game.settlement.archiveTokens, 1);
+    assert.deepEqual(game.settlement, { gold: 160, blueprints: 2 });
     const fresh = battle();
     assert.equal(fresh.wave, 0);
     assert.equal(fresh.squad.length, 0);
@@ -562,8 +580,8 @@ test('Fresh accounts start without test grants and optionally claim two battle s
     const { Outpost } = collectionLoader()('./Outpost');
     const home = new Outpost();
     home.loadProfile();
-    assert.deepEqual([home.profile.ore, home.blueprints, home.shop.diamonds], [500, 20, 100]);
-    assert.deepEqual([home.accessories.tickets, home.archives.tokens], [0, 1]);
+    assert.deepEqual([home.profile.ore, home.blueprints, home.shop.diamonds], [500, 0, 100]);
+    assert.deepEqual([home.accessories.tickets, home.archives.tokens], [0, 0]);
     assert.ok(accessoryKeys.every(key => !home.accessories.level(key)));
     const game = battle();
     assert.equal(game.adReward.amount, 500);
@@ -1136,7 +1154,7 @@ test('The brood mother’s four larvae must be defeated before the next event', 
     assert.equal(game.clearedWaves, 40);
     assert.equal(game.eventCountdown, 3);
     assert.equal(game.earnedGold, 400);
-    assert.deepEqual(game.settlement, { gold: 400, blueprints: 8, archiveTokens: 4 });
+    assert.deepEqual(game.settlement, { gold: 400, blueprints: 7 });
 });
 
 test('A delayed artillery kill on the tick of defeat is credited once while the unfinished wave gives no bonus', () => {
@@ -1151,7 +1169,7 @@ test('A delayed artillery kill on the tick of defeat is credited once while the 
     assert.equal(game.kills, 1);
     assert.deepEqual(game.combat.breakdown, [{ kind: 'tank2', damage: 2, kills: 1 }]);
     assert.equal(game.earnedGold, 130);
-    assert.deepEqual(game.settlement, { gold: 130, blueprints: 2, archiveTokens: 1 });
+    assert.deepEqual(game.settlement, { gold: 130, blueprints: 1 });
 });
 
 test('All eight unit shortcuts use the single-level cost curve, respect the cap and activate matching skills', () => {
@@ -1258,8 +1276,107 @@ test('All achievement prizes require a completed wave and a manual claim', () =>
     assert.equal(claimed.size, achievements.length);
 });
 
+test('Shop and mission prizes follow the single-battle record, including stale purchase callbacks', () => {
+    let best = 9;
+    const shop = new DailyShop(new Date(), () => 0, () => best);
+    const tasks = new DailyTasks(() => best);
+    const kinds = () => shop.offers(0).map(item => item.kind);
+    tasks.advance(80, 16);
+    assert.deepEqual(shop.offers(1), []);
+    assert.equal(tasks.claim('waves'), undefined);
+    assert(!tasks.missions.some(m => m.key === 'waves'));
+    assert(!kinds().some(k => ['blueprints', 'tickets', 'archiveTokens'].includes(k)));
+    best = 10;
+    assert.equal(shop.offers(1).length, 3);
+    assert(kinds().includes('blueprints'));
+    assert.deepEqual(tasks.claim('waves'), { kind: 'blueprints', amount: 3 });
+    assert.equal(tasks.claim('waves'), undefined);
+    best = 49;
+    assert(!kinds().includes('tickets'));
+    best = 50;
+    assert(kinds().includes('tickets'));
+    best = 79;
+    assert(!kinds().includes('archiveTokens'));
+    best = 80;
+    const key = shop.offers(0).find(offer => offer.kind === 'archiveTokens');
+    assert(key);
+    best = 79;
+    assert.equal(shop.purchase(0, key), undefined);
+    assert.equal(shop.diamonds, 100);
+});
+
+test('Only completed, unlocked waves roll research, chip and fixed drops, including repeat battles', () => {
+    function finish(wave, best) {
+        const profile = new Defense(() => 0);
+        profile.levels.waveBlueprintChance = profile.levels.waveChipChance = 1;
+        const game = new Defense(() => 0, () => 0);
+        game.applyPermanentUpgrades(profile, [], {}, {}, best);
+        game.wave = wave;
+        game.remaining = 0;
+        game.roundRemaining = 1 / 60;
+        simulate(game, 1 / 60);
+        const { blueprints, tickets, archiveTokens } = game.settlement;
+        return [blueprints, tickets ?? 0, archiveTokens ?? 0];
+    }
+    assert.deepEqual(finish(9, 0), [0, 0, 0]);
+    assert.deepEqual(finish(10, 0), [2, 0, 0]); // First eligible fixed and bonus blueprint.
+    assert.deepEqual(finish(49, 0), [9, 0, 0]);
+    assert.deepEqual(finish(50, 0), [10, 2, 0]);
+    assert.deepEqual(finish(79, 0), [15, 1, 0]);
+    assert.deepEqual(finish(80, 0), [16, 2, 1]);
+    assert.deepEqual(finish(5, 10), [2, 0, 0]);
+    assert.deepEqual(finish(10, 80), [3, 2, 1]);
+});
+
+test('Unlock gifts are saved at the clear, shown in the result and never paid a second time', () => {
+    const storage = profileStorage();
+    const { Outpost } = collectionLoader(storage)('./Outpost');
+    const enter = () => {
+        const home = new Outpost();
+        home.layout = () => {};
+        home.loadProfile();
+        home.startBattle();
+        return home;
+    };
+    const home = enter();
+    const { model, actions } = home.battle;
+    model.wave = 10;
+    model.remaining = 0;
+    model.roundRemaining = 0;
+    model.enemies = [target()];
+    home.recordBattleProgress(model);
+    assert.equal(home.blueprints, 0);
+    model.enemies = [];
+    home.recordBattleProgress(model);
+    home.recordBattleProgress(model);
+    assert.equal(home.blueprints, 20);
+    assert.equal(home.saveProfile(), true);
+    const reloaded = enter();
+    assert.equal(reloaded.blueprints, 20);
+    assert.equal(actions.settle().blueprints, 21);
+    assert.equal(home.blueprints, 21);
+    const next = enter();
+    next.battle.model.wave = 81;
+    const loot = next.battle.actions.settle();
+    assert.equal(loot.blueprints, 16);
+    assert.equal(next.blueprints, 37);
+    assert.equal(loot.archiveTokens, 2);
+    assert.equal(next.archives.tokens, 2);
+    const repeat = enter();
+    repeat.battle.model.wave = 81;
+    assert.equal(repeat.battle.actions.settle().archiveTokens, 8);
+    assert.deepEqual([repeat.blueprints, repeat.archives.tokens], [53, 10]);
+
+    // Existing saves include the old starter packs even when still below the unlock thresholds.
+    storage.set('cute.upgrades.v1', JSON.stringify({ bestClearedWave: 6, blueprints: 21, archives: { tokens: 1 } }));
+    const legacy = enter();
+    legacy.battle.model.wave = 81;
+    legacy.battle.actions.settle();
+    assert.deepEqual([legacy.blueprints, legacy.archives.tokens], [36, 2]);
+});
+
 test('Daily missions and supply gifts keep their own receipts and reset at local midnight', () => {
-    const tasks = new DailyTasks();
+    const tasks = new DailyTasks(() => 10);
     tasks.advance(49, 8);
     tasks.record('kills', 75);
     tasks.record('hireMiner', 110);
@@ -1275,7 +1392,7 @@ test('Daily missions and supply gifts keep their own receipts and reset at local
     assert.deepEqual(tasks.claim('kills'), { kind: 'gold', amount: 100 });
     assert.deepEqual(tasks.claim('waves'), { kind: 'blueprints', amount: 3 });
     assert.deepEqual(tasks.claim('objectives'), { kind: 'gold', amount: 180 });
-    const restored = new DailyTasks();
+    const restored = new DailyTasks(() => 10);
     restored.restore(JSON.parse(JSON.stringify(tasks.save)));
     assert(restored.missions.every(m => m.claimed && !m.ready));
     assert.equal(restored.claim('objectives'), undefined);
@@ -1296,11 +1413,52 @@ test('Daily missions and supply gifts keep their own receipts and reset at local
     assert(legacy.missions.find(m => m.key === 'objectives').ready);
 });
 
+test('Six-game simulation separates wallet, free claims, unlock gifts and overnight income', () => {
+    const { simulate } = require('./simulate-days.cjs');
+    const { rows: [first, second] } = simulate(2, 111);
+    assert.equal(first.battles.length, 6);
+    assert.equal(first.battles[0].waves, 6);
+    assert.equal(first.battles[0].blueprints, 0);
+    assert.deepEqual(first.gifts, { blueprints: 20, archiveTokens: 0 });
+    assert.equal(first.balance.gold + first.spentGold, 500 + first.gold);
+    assert.equal(first.balance.blueprints + first.spentPlans, first.blueprints);
+    assert.equal(first.balance.diamonds, 100 + first.diamonds);
+    assert.equal(first.offlineGold, 0);
+    assert.equal(second.battles.length, 6);
+    assert.equal(second.offlineGold, 8 * first.best * first.perWave);
+    assert.equal(second.shopGold, 2 * first.best * first.perWave);
+    assert.equal(second.dailyGold, 280);
+    assert.equal(second.tickets + second.archiveTokens, 0);
+    const timed = simulate(2, 111, undefined, 'balanced', 10);
+    assert.deepEqual(timed.reached, { wave: 10, day: 1, battle: 2 });
+    assert.deepEqual(timed.rows, []);
+    assert.ok(timed.lineup.units.rifle >= 2 && timed.lineup.miners >= 1);
+    assert.ok(timed.lineup.population <= timed.lineup.capacity);
+    assert.ok(timed.lineup.breakdown.some(entry => entry.kind === 'rifle' && entry.damage > 0));
+    assert.deepEqual(timed.lineup.sentinels, []);
+});
+
+test('Daily strategies make distinct purchases with the same opening and seed', () => {
+    const { simulate } = require('./simulate-days.cjs');
+    const [economy, second] = simulate(2, 111, undefined, 'economy').rows;
+    const [firepower] = simulate(1, 111, undefined, 'firepower').rows;
+    assert.deepEqual(economy.battles[0], firepower.battles[0]);
+    assert.equal(economy.buildings.goldWorks, 1);
+    assert.equal(second.offlineHours, 12);
+    assert.equal(second.offlineGold, 12 * economy.best * economy.perWave);
+    assert.ok(economy.perWave > firepower.perWave);
+    assert.ok(firepower.units.rifle > economy.units.rifle);
+    const rifle = simulate(4, 111, undefined, 'rifle', 20);
+    assert.equal(rifle.reached?.wave, 20);
+    assert.deepEqual(Object.keys(rifle.lineup.units), ['rifle']);
+    assert.ok(rifle.lineup.miners > 0);
+});
+
 test('Three shop tabs track free and ad claims separately and refresh daily deals ten times', () => {
     const today = new Date(2026, 0, 3, 23, 59, 59);
     const tomorrow = new Date(2026, 0, 4);
     let roll = 0;
-    const shop = new DailyShop(today, () => roll);
+    const shop = new DailyShop(today, () => roll, () => 80);
     assert.deepEqual([0, 1, 2].map(tab => shop.offers(tab).map(item => item.amount)),
         [[100, 1, 1, 1, 1, 1], [1, 3, 6], [2, 4, 8]]);
     assert.equal(shop.offers(0)[1].discount, 5);
@@ -1325,7 +1483,7 @@ test('Three shop tabs track free and ad claims separately and refresh daily deal
     assert.equal(shop.reset(today), false);
     assert.equal(shop.offers(0)[1].discount, 8);
     assert.equal(shop.offers(0)[1].sold, false);
-    const restored = new DailyShop(today);
+    const restored = new DailyShop(today, undefined, () => 80);
     restored.restore(shop.save);
     assert.deepEqual(restored.save, shop.save);
     assert([0, 1, 2].every(tab => restored.offers(tab)[0].sold));
@@ -1990,7 +2148,7 @@ test('New profiles require a successful first hire across restarts, leaving old 
     await first.ready;
     assert.deepEqual(first.layouts, ['battle']);
     assert.ok(first.battle.opening);
-    assert.equal(first.battle.model.ore, 25);
+    assert.equal(first.battle.model.ore, 50);
     const saved = JSON.parse(storage.get('cute.upgrades.v1'));
     assert.equal(saved.bestClearedWave, 0);
     assert.equal(JSON.parse(saved.research).inBattle, false);
@@ -2042,7 +2200,7 @@ test('New profiles require a successful first hire across restarts, leaving old 
     assert.deepEqual(testing.layouts, ['home']);
 });
 
-test('First settlement, base and rifle upgrades and building unlock resume across restarts', () => {
+test('First settlement and upgrades resume across restarts and the next deployment ends onboarding', () => {
     const storage = profileStorage();
     const { Outpost } = collectionLoader(storage)('./Outpost');
     function loadHome() {
@@ -2088,7 +2246,7 @@ test('First settlement, base and rifle upgrades and building unlock resume acros
     home.battle.model.hp = 0;
     home.battle.actions.settle();
     home = loadHome();
-    assert.equal(home.lesson, 'retry');
+    assert.equal(home.lesson, undefined);
     assert.equal(home.bestClearedWave, 9);
     home.startBattle();
     home.battle.model.wave = 11;
@@ -2096,7 +2254,7 @@ test('First settlement, base and rifle upgrades and building unlock resume acros
     home.battle.actions.settle();
     home = loadHome();
     assert.equal(home.bestClearedWave, 10);
-    assert.equal(home.lesson, 'building');
+    assert.equal(home.lesson, undefined);
 });
 
 test('Radio pauses for punctuation, waits for sighting, then requires an explicit hire without replaying keys', () => {
@@ -2157,7 +2315,7 @@ test('Radio pauses for punctuation, waits for sighting, then requires an explici
 function openingBattle(height, model = battle(), showOpening = true) {
     const local = collectionLoader();
     const { BattleScreen } = local('./BattleScreen');
-    const screen = new BattleScreen({}, model, { recruitedReinforcement() {} },
+    const screen = new BattleScreen({}, model, { recruitedReinforcement() {}, layout() {} },
         { radioKey() {}, play() {}, combat() {}, prefs: {} }, () => {}, showOpening);
     // Only replace rendering. Use the real camera bounds, simulation, input gate and purchase code.
     Object.assign(screen, { art: { draw() {}, drawSmoke() {}, drawDeployments() {} }, fieldControls: {}, statusPanel: { update() {} }, refresh() {},
@@ -2172,6 +2330,31 @@ function sizeOpening(screen, height) {
     const north = screen.centerY - 54;
     screen.model.setMapBounds(540, north * 2, (screen.fieldBottom - screen.centerY) * 2);
 }
+
+test('First battle keeps sending larger packs after wave seven even against massed rifles', () => {
+    const game = Defense.firstBattle();
+    game.applyPermanentUpgrades(new Defense());
+    game.setMapBounds(540, 544, 496);
+    while (!game.finished && game.wave <= 8) {
+        game.advance(0.1, 270, 248, 248, false, 1, !game.clearedWaves);
+        if (!game.levels.rifle && game.needsReinforcement) game.buy('rifle');
+        if (game.objective.ready) game.claimObjective();
+        if (!game.clearedWaves) continue;
+        if (!game.levels.repair) {
+            game.buy('armor');
+            game.buy('repair');
+        }
+        if (game.levels.base === 1 && game.hp >= 8) {
+            game.ore += 300;
+            for (const key of ['base', 'miner', 'capacity']) assert.equal(game.buy(key), '');
+        }
+        if (game.levels.capacity && !game.blockage('rifle')) game.buy('rifle');
+    }
+    assert.equal(game.levels.rifle, 3);
+    assert.equal(game.clearedWaves, 7);
+    assert.ok(game.lost);
+    assert.equal(game.waveSize, 60);
+});
 
 test('An undefended first battle follows the ordinary march and counts only paid recruits', () => {
     const screen = openingBattle(960);
@@ -2262,7 +2445,8 @@ for (const height of [890, 960, 1170]) {
         for (let i = 0; i < 20 && !model.kills; i++) step();
         assert.ok(model.kills > 0);
         assert.equal(model.enemies.length + model.kills + model.remaining, 20);
-        assert.equal(screen.purchase('miner'), true);
+        assert.equal(screen.purchase('miner'), false);
+        assert.equal(screen.purchase('capacity'), false);
     });
 }
 
@@ -2291,10 +2475,10 @@ test('Tutorial has no supply offers and ordinary battles still wait for the ad',
     screen.opening = undefined;
     assert.equal(screen.claimSupply(), false);
     const first = Defense.firstBattle();
-    assert.equal(first.ore, 25);
-    assert.equal(first.objective.label, '击杀25个敌人');
-    assert.equal(first.objective.ore, 150);
-    assert.equal(first.objective.goal, 25);
+    assert.equal(first.ore, 50);
+    assert.equal(first.objective.label, '击杀50个敌人');
+    assert.equal(first.objective.ore, 100);
+    assert.equal(first.objective.goal, 50);
     assert.equal(first.objective.progress, 0);
     assert.equal(first.adReward, undefined);
     first.wave = 24;
@@ -2326,8 +2510,7 @@ test('Population upgrades start at 100 minerals and increase by 250 each time', 
 });
 
 test('Full population gives one temporary notice for troops and miners without charging ore', () => {
-    const screen = openingBattle(960);
-    screen.opening = undefined;
+    const screen = openingBattle(960, battle(), false);
     screen.populationNotice = { active: false };
     const m = screen.model;
     m.ore = 5000;
@@ -2395,14 +2578,31 @@ test('First clear stops at the wave boundary even at 5x until both base upgrades
     assert.equal(screen.purchase('base'), false);
     let payout = 0;
     screen.refresh = () => { payout += m.claimObjective(); };
-    for (let i = 0; i < 130 && !screen.opening; i++) {
-        if (m.kills < 25) assert.equal(m.minerLessonUnlocked, false);
-        screen.update(0.1);
-    }
-    assert.equal(m.objective.progress, 25);
-    assert.equal(payout, 150);
-    assert.ok(m.minerLessonUnlocked);
+    for (let i = 0; i < 130 && !screen.opening; i++) screen.update(0.1);
+    assert.ok(m.hp >= 8 && m.hp < 8.11);
+    assert.equal(screen.opening.cue, 'repaired');
+    const beforeSupport = m.ore;
+    const pausedTime = m.time;
+    advanceGuide(screen, 'support');
+    near(m.ore, beforeSupport + 300);
+    assert.equal(screen.baseRevealed, false);
+    advanceGuide(screen, 'base');
+    assert.equal(screen.baseRevealed, true);
+    near(m.time, pausedTime);
+    assert.ok(screen.guideTap('base'));
+    assert.equal(m.levels.base, 2);
+    near(m.ore, beforeSupport + 200);
+    for (let i = 0; i < 30; i++) screen.update(0.1);
+    assert.ok(screen.opening.showingUnlocks);
+    near(m.time, pausedTime);
+    advanceGuide(screen, 'recruit');
+    assert.equal(screen.tab, 'research');
+    assert.equal(screen.minerRevealed, false);
+    assert.equal(screen.guideTap('miner'), false);
+    assert.ok(screen.guideTap('recruit'));
+    assert.equal(screen.minerRevealed, true);
     assert.equal(screen.tab, 'recruit');
+    assert.equal(payout, m.kills >= 50 ? 100 : 0);
     assert.equal(screen.opening.target, 'miner');
     assert.equal(screen.guideTap('capacity'), false);
     const beforeMiner = m.ore;
@@ -2410,12 +2610,13 @@ test('First clear stops at the wave boundary even at 5x until both base upgrades
     near(m.ore, beforeMiner - 75);
     assert.equal(m.oreRate, 2);
     assert.equal(m.population, 2);
-    screen.update(0);
+    advanceGuide(screen, 'farewell');
+    advanceGuide(screen, undefined);
     assert.equal(screen.opening, undefined);
     screen.populationNotice = { active: false };
     assert.equal(screen.purchase('rifle'), false);
     assert.ok(screen.populationNotice.active);
-    near(m.ore, beforeMiner - 75);
+    near(m.ore, beforeMiner - 75 + (m.time - pausedTime) * m.oreRate);
     const time = m.time;
     screen.update(1.4);
     assert.ok(m.time > time);
@@ -2434,57 +2635,57 @@ test('First clear stops at the wave boundary even at 5x until both base upgrades
     assert.ok(m.hp > 0);
 });
 
-test('Adequate reserves allow both guided purchases without a supply prompt', () => {
-    const screen = openingBattle(960);
-    screen.opening = undefined;
-    screen.model.buy('rifle');
-    screen.model.ore += 500;
-    screen.model.wave = 2;
-    screen.checkRecovery();
-    for (const key of ['research', 'armor', 'repair', 'miner']) {
-        if (key === 'miner') screen.update(0);
-        assert.equal(screen.opening.target, key);
-        assert.ok(screen.guideTap(key));
-    }
-    assert.equal(screen.model.capacity, 2);
-    assert.equal(screen.model.ore, 480);
-    screen.update(0);
-    screen.populationNotice = { active: false };
-    assert.ok(screen.purchase('capacity'));
-    screen.model.ore = 50000;
-    for (let i = 0; i < 5; i++) assert.ok(screen.purchase('miner'));
-    assert.equal(screen.purchase('rifle'), false);
-    assert.ok(screen.populationNotice.active);
-    assert.equal(screen.recoveryPending, false);
-});
+function advanceGuide(screen, cue) {
+    for (let i = 0; i < 40 && screen.opening?.cue !== cue; i++) screen.update(0.1);
+    assert.equal(screen.opening?.cue, cue);
+}
 
-test('A full squad before the miner lesson leaves expansion to the player', () => {
-    const m = Defense.firstBattle();
-    const screen = openingBattle(960, m);
-    screen.opening = undefined;
-    m.wave = 2;
-    m.hp = 2;
-    m.buy('rifle');
-    m.ore += 500;
-    screen.checkRecovery();
-    for (const key of ['research', 'armor', 'repair']) assert.ok(screen.guideTap(key));
-    screen.update(0);
-    assert.ok(screen.purchase('repair'));
-    screen.switchTab('recruit');
-    assert.ok(screen.purchase('rifle'));
-    screen.switchTab('research');
-    screen.update(0.1);
-    assert.equal(screen.opening, undefined);
-    m.advanceObjective('kills', 24);
-    assert.equal(m.claimObjective(), 0);
-    assert.equal(m.minerLessonUnlocked, false);
-    m.advanceObjective('kills', 1);
-    assert.equal(m.claimObjective(), 150);
-    screen.update(0.1);
-    assert.equal(screen.opening, undefined);
-    assert.equal(m.capacity, 2);
-    assert.equal(screen.recoveryPending, false);
-});
+for (const early of ['none', 'rifle']) {
+    test('Free purchases during repair and separate kill reward: ' + early, () => {
+        const m = Defense.firstBattle();
+        m.applyPermanentUpgrades(new Defense());
+        const screen = openingBattle(960, m);
+        screen.opening = undefined;
+        m.wave = 2;
+        m.hp = 2;
+        m.buy('rifle');
+        m.ore += 500;
+        screen.checkRecovery();
+        for (const key of ['research', 'armor', 'repair']) assert.ok(screen.guideTap(key));
+        screen.update(0);
+        assert.ok(screen.purchase('repair'));
+        screen.switchTab('recruit');
+        assert.equal(screen.purchase('miner'), false);
+        assert.equal(screen.purchase('capacity'), false);
+        if (early === 'rifle') assert.ok(screen.purchase('rifle'));
+        assert.equal(screen.purchase('base'), false);
+        m.hp = 7.99;
+        screen.checkRecovery();
+        assert.equal(screen.opening, undefined);
+        m.hp = 8;
+        screen.checkRecovery();
+        advanceGuide(screen, 'base');
+        assert.equal(m.objective.progress, 0);
+        assert.ok(screen.guideTap('base'));
+        advanceGuide(screen, 'recruit');
+        assert.ok(screen.guideTap('recruit'));
+        if (early === 'rifle') {
+            assert.equal(screen.opening.target, 'capacity');
+            assert.ok(screen.guideTap('capacity'));
+        }
+        assert.ok(screen.guideTap('miner'));
+        advanceGuide(screen, 'mining');
+        advanceGuide(screen, 'farewell');
+        advanceGuide(screen, undefined);
+        assert.equal(m.levels.miner, 1);
+        assert.equal(screen.recoveryPending, false);
+        m.advanceObjective('kills', 49);
+        assert.equal(m.claimObjective(), 0);
+        m.advanceObjective('kills', 1);
+        assert.equal(m.claimObjective(), 100);
+        assert.equal(m.claimObjective(), 0);
+    });
+}
 
 test('Ordinary battles never interrupt play for research or a second hire', () => {
     const screen = openingBattle(960, battle(), false);
@@ -2520,7 +2721,7 @@ test('Default startup ignores test grants and saves normal progress separately f
     }
     const home = launch();
     assert.deepEqual([home.bestClearedWave, home.clearedWaves, home.profile.ore, home.blueprints,
-        home.shop.diamonds, home.accessories.tickets, home.archives.tokens], [0, 0, 500, 20, 100, 0, 1]);
+        home.shop.diamonds, home.accessories.tickets, home.archives.tokens], [0, 0, 500, 0, 100, 0, 0]);
     for (const key of buildingKeys) assert.equal(home.profile.levels[key], key === 'base' ? 1 : 0, key);
     assert.ok(accessoryKeys.every(key => !home.accessories.level(key)));
     assert.deepEqual(home.accessories.equipped, []);
@@ -2725,7 +2926,8 @@ test('Archive draws cap fragments, merge duplicates and charge only for usable d
     const { ArchiveCollection, archiveKeys } = load('./Archives');
     const book = new ArchiveCollection();
     book.restore(undefined);
-    assert.equal(book.tokens, 1);
+    assert.equal(book.tokens, 0);
+    book.tokens = 1;
     const rolls = [0, 0.2];
     assert.deepEqual(book.draw(1, () => rolls.shift()), [{ key: 'cooldown', amount: 1 }]);
     assert.equal(book.level('cooldown'), 0);
@@ -2843,7 +3045,7 @@ test('Archives unlock after clearing wave 80, retaining banked keys and previous
     assert.equal(home.bestClearedWave, 79);
     assert.deepEqual(home.activeArchiveLevels, {});
     model.enemies = [];
-    assert.equal(actions.settle().archiveTokens, 8);
+    assert.equal(actions.settle().archiveTokens, 2); // One starter key and the wave 80 drop.
     assert.equal(home.bestClearedWave, 80);
     assert.equal(model.archive.cooldown, 0);
 
@@ -2852,11 +3054,11 @@ test('Archives unlock after clearing wave 80, retaining banked keys and previous
     unlocked.loadProfile();
     unlocked.navigate('档案');
     assert.equal(unlocked.homeTab, '档案');
-    assert.equal(unlocked.archives.tokens, 12);
+    assert.equal(unlocked.archives.tokens, 6);
     assert.equal(unlocked.archives.fragments('cooldown'), 2);
     assert.deepEqual(unlocked.activeArchiveLevels, prior.archives.levels);
     assert.equal(unlocked.changeCollection(unlocked.archives, () => unlocked.archives.draw(1).length > 0), true);
-    assert.equal(unlocked.archives.tokens, 11);
+    assert.equal(unlocked.archives.tokens, 5);
     unlocked.startBattle();
     near(unlocked.battle.model.archive.cooldown, 0.08);
     near(unlocked.battle.model.archive.mineralRate, 0.08);
@@ -2869,13 +3071,14 @@ test('Keys survive shopping, activation, battle settlement and failed writes', (
     home.layout = () => {};
     home.loadProfile();
     const { archives, shop } = home;
+    home.bestClearedWave = 80;
+    home.grantUnlockGifts();
     shop.creditDiamonds(100);
     const diamonds = shop.diamonds;
     const keyOffer = shop.offers(0).find(offer => offer.kind === 'archiveTokens');
     home.purchaseShopItem(0, keyOffer);
     assert.equal(shop.diamonds, diamonds - keyOffer.price);
     assert.equal(archives.tokens, 2);
-    home.bestClearedWave = 80;
     assert.equal(home.changeCollection(archives, () => archives.draw(1, () => 0).length > 0), true);
     assert.equal(home.changeCollection(archives, () => archives.upgrade('cooldown')), true);
     home.startBattle();
@@ -2960,6 +3163,7 @@ test('Tickets can be bought, earned every ten completed rounds, and drawn into s
     outpost.layout = () => {};
     outpost.loadProfile();
     const gear = outpost.accessories;
+    outpost.bestClearedWave = 50;
     assert.equal(gear.equip('mine'), false);
     const diamonds = outpost.shop.diamonds;
     const chip = outpost.shop.offers(0).find(offer => offer.kind === 'tickets');
@@ -2988,7 +3192,7 @@ test('Tickets can be bought, earned every ten completed rounds, and drawn into s
 
     for (const roll of [0, 0.9]) {
         const game = new Defense(() => 0, () => roll);
-        game.applyPermanentUpgrades(outpost.profile, gear.equipped, gear.levels);
+        game.applyPermanentUpgrades(outpost.profile, gear.equipped, gear.levels, {}, outpost.bestClearedWave);
         game.wave = 9;
         game.roundRemaining = 1 / 60;
         simulate(game, 1 / 60);
@@ -3039,7 +3243,7 @@ test('Permanent reward research rolls bonuses only on completed rounds and prese
     savedProfile.restore(profile.serialize());
     const rolls = [0, 0.01, 0, 0.01, 0, 0.01];
     const game = new Defense(() => 0, () => rolls.shift());
-    game.applyPermanentUpgrades(savedProfile);
+    game.applyPermanentUpgrades(savedProfile, [], {}, {}, 50);
     for (const key of keys) {
         assert.equal(game.researchOptions.includes(key), false);
         assert.equal(game.buy(key), '仅可在局外升级');

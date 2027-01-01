@@ -8,13 +8,14 @@ import { canTarget, isHeavy, UnitCombat } from './UnitCombat';
 import { skillLevels, skillRank, SkillRank, skillTuning } from './UnitSkills';
 import { AccessoryKey, AccessoryLevels, BattleAccessories } from './Accessories';
 import { archiveEffects, ArchiveLevels, archiveTokenInterval } from './Archives';
+import { systemUnlockWaves } from './Rewards';
+export { systemUnlockWaves } from './Rewards';
 import type { BattleMotion } from './BattleMotion';
 
 export type SoldierKind = 'rifle' | 'heavy' | 'elite' | 'tank' | 'tank2' | 'tank3' | 'fighter2' | 'carrier';
 type LegacyTech = 'mechanicalTech' | 'flightTech' | 'carrierTech';
 type CampResearch = 'infantryTraining' | 'infantryMastery' | 'tankTraining' | 'tankMastery' | 'airTraining' | 'airMastery';
 const settlementResearch = ['waveGold', 'waveBlueprintChance', 'waveChipChance', 'waveDiamondChance'] as const;
-export const systemUnlockWaves = { buildings: 10, sentinels: 50, archives: 80 } as const;
 type SettlementResearch = typeof settlementResearch[number];
 const settlementLimits: Record<SettlementResearch, number> = {
     waveGold: 20, waveBlueprintChance: 10, waveChipChance: 5, waveDiamondChance: 10,
@@ -297,7 +298,7 @@ type Save = SaveProgress & {
     adRewards?: { openingClaimed: boolean; populationClaimed: boolean };
     adRewardProgress?: AdRewardProgress;
     supplySeconds?: number;
-    settlementBonus?: SettlementBonus;
+    settlementBonus?: SettlementBonus; bestBeforeBattle?: number;
     archives?: { levels: ArchiveLevels; rescueUntil: number; damagedThisWave: boolean };
 };
 
@@ -356,8 +357,8 @@ export class Defense {
         let seed = 31;
         const game = new Defense(() => ((seed = seed * 16807 % 2147483647) - 1) / 2147483646);
         game.tutorial = true;
-        game.ore = 25;
-        game.mission = { kind: 'kills', goal: 25, progress: 0, cooldown: 0 };
+        game.ore = 50;
+        game.mission = { kind: 'kills', goal: 50, progress: 0, cooldown: 0 };
         game.roundRemaining = tutorialSeconds;
         return game;
     }
@@ -371,6 +372,7 @@ export class Defense {
     private rescueUntil = 0;
     private damagedThisWave = false;
     private settlementBonus = { ...emptySettlementBonus };
+    private bestBeforeBattle = 0;
     private barrierTargets = new WeakMap<Enemy, object>();
     private inBattle = false;
     private battleResearchStart: Partial<Record<Upgrade, number>> = {};
@@ -523,12 +525,19 @@ export class Defense {
     }
     get goldPerWave() { return 10 + this.settlementLevel('waveGold'); }
     get earnedGold() { return this.clearedWaves * this.goldPerWave; }
+    private periodicDrops(interval: number, unlock: number) {
+        // The unlocking round counts. Earlier milestones in this run never pay retroactively.
+        const skipped = this.bestBeforeBattle >= unlock ? 0 : Math.floor((unlock - 1) / interval);
+        return Math.max(0, Math.floor(this.clearedWaves / interval) - skipped);
+    }
     get settlement(): { gold: number; blueprints: number; tickets?: number; diamonds?: number; archiveTokens?: number } {
         const { blueprints, tickets, diamonds } = this.settlementBonus;
-        const archiveTokens = Math.floor(this.clearedWaves / archiveTokenInterval);
-        return { gold: this.earnedGold, blueprints: Math.floor(this.clearedWaves / blueprintInterval) + blueprints,
+        const best = Math.max(this.bestBeforeBattle, this.clearedWaves);
+        const archiveTokens = this.periodicDrops(archiveTokenInterval, systemUnlockWaves.archives);
+        const plans = this.periodicDrops(blueprintInterval, systemUnlockWaves.buildings);
+        return { gold: this.earnedGold, blueprints: best >= systemUnlockWaves.buildings ? plans + blueprints : 0,
             ...(archiveTokens ? { archiveTokens } : {}),
-            ...(tickets ? { tickets } : {}), ...(diamonds ? { diamonds } : {}) };
+            ...(tickets && best >= systemUnlockWaves.sentinels ? { tickets } : {}), ...(diamonds ? { diamonds } : {}) };
     }
     get won() { return !this.lost && this.wave >= finalWave && this.roundRemaining === 0 && !this.waitingForClear; }
     get finished() { return this.lost || this.won; }
@@ -559,7 +568,6 @@ export class Defense {
             oil: this.oilUnlocked ? this.baseResearchGain('waveOil') : 0,
         };
     }
-    get minerLessonUnlocked() { return !this.tutorial || this.claimedObjectives > 0; }
 
     get objective() {
         const { kind, goal, progress, cooldown } = this.mission;
@@ -569,7 +577,7 @@ export class Defense {
             kind, goal, progress, cooldown, cooldownLength: objectiveCooldown,
             label: openingMission ? `击杀${goal}个敌人` : objectiveTypes[kind].label,
             ready: !this.finished && cooldown === 0 && progress === goal,
-            ore: openingMission ? 150 : 75 + index * 35,
+            ore: openingMission ? 100 : 75 + index * 35,
         };
     }
 
@@ -712,7 +720,7 @@ export class Defense {
     }
 
     applyPermanentUpgrades(profile: Defense, accessories: readonly (AccessoryKey | null)[] = [],
-        levels: AccessoryLevels = {}, archives: ArchiveLevels = {}) {
+        levels: AccessoryLevels = {}, archives: ArchiveLevels = {}, bestBeforeBattle = 0) {
         const starting = !this.inBattle;
         this.inBattle = true;
         for (const key of levelKeys) {
@@ -725,6 +733,7 @@ export class Defense {
         for (const tech of unitTechs) this.levels[tech] = 0;
         this.unitUpgrades = { ...profile.unitUpgrades };
         if (starting) {
+            this.bestBeforeBattle = bestBeforeBattle;
             for (const key of repeatableResearch) this.battleResearchStart[key] = this.levels[key];
             this.archiveLevels = { ...archives };
             this.archive = archiveEffects(this.archiveLevels);
@@ -1066,8 +1075,8 @@ export class Defense {
 
     step(dt: number, halfWidth: number, north: number, south: number, realDt = dt, hpFloor = 0) {
         if (this.finished) return;
-        // Use the 540 × 960 reference field through the first mining objective on every aspect ratio.
-        const firstMarch = this.tutorial && this.wave <= 7;
+        // Use the 540 × 960 reference field through the opening waves on every aspect ratio.
+        const firstMarch = this.tutorial && this.wave <= openingWaves.through;
         if (firstMarch) {
             halfWidth = 270;
             north = south = 248;
@@ -1185,9 +1194,10 @@ export class Defense {
         this.damagedThisWave = false;
         this.roundRemaining = waveSeconds;
         this.wavePlan = planWave(this.wave, this.canFieldAntiAir, this.waveEvent === 'enemyCount');
-        // A second defender joins after the mining lesson. Pair up the seventh wave only.
-        if (this.tutorial && this.wave === 7) {
-            this.wavePlan = { ...this.wavePlan, pack: 2, count: this.wavePlan.count * 2 };
+        // Keep the pressure up after the first paired swarm, even if players buy a third rifle.
+        if (this.tutorial && this.wave >= 7 && this.wave <= openingWaves.through) {
+            const pack = this.wave === 7 ? 2 : 3;
+            this.wavePlan = { ...this.wavePlan, pack, count: this.wavePlan.count * pack };
         }
         if (this.wave === 1 && this.dispatches > 0) return;
         this.remaining = this.wavePlan.count;
@@ -1218,12 +1228,13 @@ export class Defense {
         if (this.archive.research && this.random() < this.archive.research) this.accessories.triggerResearch();
         if (goldMine >= 4 && this.random() < 0.05) this.bonusWorkers.miner++;
         if (oilRefinery >= 4 && this.random() < 0.05) this.bonusWorkers.driller++;
+        const best = Math.max(this.bestBeforeBattle, this.wave);
         if (this.wave % eventInterval === 0) {
             if (this.wave < finalWave) this.waveEvent = this.rollWaveEvent();
-            if (this.rewardRandom() < 0.5) this.settlementBonus.tickets++;
+            if (best >= systemUnlockWaves.sentinels && this.rewardRandom() < 0.5) this.settlementBonus.tickets++;
         }
-        const waveBlueprintChance = this.settlementLevel('waveBlueprintChance');
-        const waveChipChance = this.settlementLevel('waveChipChance');
+        const waveBlueprintChance = best >= systemUnlockWaves.buildings && this.settlementLevel('waveBlueprintChance');
+        const waveChipChance = best >= systemUnlockWaves.sentinels && this.settlementLevel('waveChipChance');
         const waveDiamondChance = this.settlementLevel('waveDiamondChance');
         if (waveBlueprintChance && this.rewardRandom() < waveBlueprintChance / 100) this.settlementBonus.blueprints++;
         if (waveChipChance && this.rewardRandom() < waveChipChance / 100) this.settlementBonus.tickets++;
@@ -1419,7 +1430,8 @@ export class Defense {
         const { levels, ore, oil, hp, wave, kills, time, remaining, timer, enemies, squad, claimedObjectives, mission,
             waveEvent, freePurchases } = this;
         const state: Save = { version: 11, levels, ore, hp, wave, kills, time, remaining, timer, enemies, squad,
-            ...(this.inBattle ? { oil, settlementBonus: this.settlementBonus, battleResearchStart: this.battleResearchStart,
+            ...(this.inBattle ? { oil, settlementBonus: this.settlementBonus, bestBeforeBattle: this.bestBeforeBattle,
+                battleResearchStart: this.battleResearchStart,
                 archives: { levels: this.archiveLevels, rescueUntil: this.rescueUntil, damagedThisWave: this.damagedThisWave } } : {}),
             claimedObjectives, mission, waveEvent, freePurchases: [...freePurchases], adRewardProgress: this.adRewardProgress,
             supplySeconds: this.supplySeconds,
@@ -1472,6 +1484,7 @@ export class Defense {
         if (settlementResearch.some(key => !count(levels[key])
             || (key !== 'waveGold' && levels[key] > 100))) return;
         const settlementBonus = state.settlementBonus ?? emptySettlementBonus;
+        if (state.bestBeforeBattle !== undefined && (!count(state.bestBeforeBattle) || state.bestBeforeBattle > finalWave)) return;
         if (!count(settlementBonus.blueprints) || !count(settlementBonus.tickets) || !count(settlementBonus.diamonds)) return;
         const archives = inBattle ? state.archives : undefined;
         if (archives && (!valid(archives.rescueUntil) || archives.rescueUntil < 0 || archives.rescueUntil > state.time + 2
@@ -1528,6 +1541,7 @@ export class Defense {
             }
         }
         this.settlementBonus = { ...settlementBonus };
+        this.bestBeforeBattle = state.bestBeforeBattle ?? 0;
         this.archiveLevels = { ...archives?.levels };
         this.archive = archiveEffects(this.archiveLevels);
         this.rescueUntil = archives?.rescueUntil ?? 0;

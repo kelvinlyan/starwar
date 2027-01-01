@@ -5,7 +5,6 @@ export const archiveTokenIcon = 'record_token';
 export const archiveTokenInterval = 10;
 const costs = [1, 3, 6, 10, 15] as const;
 export const archiveMaxLevel = costs.length;
-const startingTokens = 1;
 // Enemies stop 30 units from the base. Use a shorter near zone so the two bonuses don't cancel.
 export const archiveRange = { farStep: 50, nearStart: 180, nearStep: 30, maxStacks: 5 } as const;
 
@@ -66,14 +65,13 @@ export function archiveEffects(levels: ArchiveLevels) {
 export class ArchiveCollection extends FragmentCollection<ArchiveKey> {
     constructor() {
         super(archiveKeys, costs);
-        this.tokens = startingTokens;
     }
 
     get save() { return { ...this.fragmentSave, tokens: this.tokens, daily: this.dailySave }; }
 
     restore(raw: unknown) {
         const data = raw as Partial<ArchiveCollection['save']> | undefined;
-        this.tokens = data ? validCount(data.tokens) : startingTokens;
+        this.tokens = validCount(data?.tokens);
         this.restoreFragments(data);
         this.restoreDaily(data?.daily);
     }

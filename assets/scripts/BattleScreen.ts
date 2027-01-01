@@ -5,7 +5,7 @@ import { Feedback, Preferences } from './Feedback';
 import { BattleButtonFx } from './BattleButtonFx';
 import { BattleArt, overviewZoom } from './BattleArt';
 import { BattleMotion } from './BattleMotion';
-import { GuideStep, OpeningChannel } from './OpeningChannel';
+import { GuideStep, Notice, OpeningChannel } from './OpeningChannel';
 import { DefeatSequence } from './DefeatSequence';
 import { eventEnterSeconds, eventExitSeconds, eventTransitionSeconds } from './Waves';
 import { buildings, Camp } from './Buildings';
@@ -27,7 +27,7 @@ const defaultZoomIndex = battlefieldZooms.indexOf(1);
 const battleSpeeds = [1, 2, 3, 5] as const;
 type Settlement = Defense['settlement'];
 function guidedPurchase(step: GuideStep): Upgrade | undefined {
-    if (step === 'research') return undefined;
+    if (step === 'research' || step === 'recruit') return undefined;
     return step === 'hire' ? 'rifle' : step;
 }
 type Actions = {
@@ -99,7 +99,8 @@ export class BattleScreen {
     private oreIncome!: Label;
     private oilIncome!: Label;
     private opening?: OpeningChannel;
-    private waitingForMiner = false;
+    private baseRevealed = false;
+    private minerRevealed = false;
     private commandPanel?: UIOpacity;
 
     private revealCommands() {
@@ -165,13 +166,22 @@ export class BattleScreen {
     private mountGuide() {
         const { recruit, research } = this.lists!;
         const opening = this.opening!;
-        const recovery = opening.target && opening.target !== 'hire';
+        const recovery = this.model.clearedWaves >= 1;
         if (recovery) {
             this.updateTutorialCommands();
             research.scroll.stopAutoScroll();
-            research.scroll.scrollToTop(0);
+            if (opening.showingUnlocks) {
+                research.scroll.scrollToBottom(0);
+                opening.highlightUnlocks([
+                    research.purchaseButton('oilUnlock')!.hit.parent!,
+                    research.purchaseButton('barracks')!.hit.parent!,
+                ]);
+            } else research.scroll.scrollToTop(0);
         }
         const targets = recovery ? {
+            ...(this.baseRevealed ? { base: research.purchaseButton('base') } : {}),
+            recruit: this.tabs.controls[0],
+            capacity: recruit.purchaseButton('capacity'),
             research: this.tabs.controls[1],
             armor: research.purchaseButton('armor'),
             repair: research.purchaseButton('repair'),
@@ -184,13 +194,30 @@ export class BattleScreen {
         if (this.opening?.target !== step) return false;
         const purchase = guidedPurchase(step);
         if (purchase) return this.purchase(purchase);
-        this.switchTab('research');
+        if (step === 'recruit') {
+            this.minerRevealed = true;
+            this.updateTutorialCommands();
+            this.switchTab('recruit');
+        } else this.switchTab('research');
         this.opening.completed(step, this.model);
         return true;
     }
 
-    private finishRecovery() {
-        this.recoveryPending = false;
+    private get fortified() {
+        return this.model.levels.armor > 0 && this.model.levels.repair > 0;
+    }
+
+    private continueRecovery(cue: Notice | 'base' | 'recruit') {
+        this.purchaseHold.cancel();
+        this.opening = new OpeningChannel(this.feedback, cue);
+        this.fieldControls.active = false;
+        if (cue === 'base') {
+            this.baseRevealed = true;
+            this.tab = 'research';
+            this.actions.layout();
+            return;
+        }
+        this.mountGuide();
     }
 
     private checkRecovery() {
@@ -198,19 +225,7 @@ export class BattleScreen {
         if (!this.recoveryPending || this.opening || m.clearedWaves < 1 || !this.canPurchase) return;
         const remaining = (['armor', 'repair'] as const).filter(key => !m.levels[key]);
         if (!remaining.length) {
-            if (!this.waitingForMiner) return this.finishRecovery();
-            if (!m.minerLessonUnlocked) return;
-            if (!m.levels.miner && m.population < m.capacity && m.ore < m.cost('miner').ore) return;
-            this.waitingForMiner = false;
-            if (m.levels.miner || m.population >= m.capacity) {
-                this.finishRecovery();
-                this.updateTutorialCommands();
-                return;
-            }
-            this.opening = new OpeningChannel(this.feedback, 'miner');
-            this.fieldControls.active = false;
-            this.switchTab('recruit');
-            this.mountGuide();
+            if (m.hp >= 8) this.continueRecovery('repaired');
             return;
         }
         // A player can spend ore before the first clear. Never freeze production with an unaffordable step.
@@ -238,7 +253,19 @@ export class BattleScreen {
         const canPurchase = this.canPurchase;
         if (!canPurchase) this.purchaseHold.cancel();
         if (this.opening) {
-            this.opening.update(dt);
+            const notice = this.opening.update(dt);
+            const m = this.model;
+            switch (notice) {
+                case 'repaired':
+                    m.ore += 300;
+                    this.continueRecovery('support');
+                    this.refresh();
+                    break;
+                case 'support': this.continueRecovery('base'); break;
+                case 'upgraded': this.continueRecovery('recruit'); break;
+                case 'mining': this.continueRecovery('farewell'); break;
+                case 'farewell': this.recoveryPending = false; break;
+            }
             this.revealCommands();
             if (this.opening.frozen) {
                 this.art.drawDeployments(this.model, dt);
@@ -568,7 +595,8 @@ export class BattleScreen {
         const list = (tab: Tab, keys: Upgrade[]) => new UpgradeList(ui, commands, model, tab, false,
             keys, 77, CONSOLE_TAB_TOP - 84, this.lists?.[tab].scroll.getScrollOffset().y ?? 0, SCALE,
             key => this.purchase(key), key => this.inspect(key), this.purchaseHold);
-        this.lists = { recruit: list('recruit', recruits), research: list('research', model.researchOptions) };
+        this.lists = { recruit: list('recruit', recruits), research: list('research',
+            this.recoveryPending && !this.baseRevealed ? model.researchOptions.filter(key => key !== 'base') : model.researchOptions) };
 
         this.tabs = ui.tabPair(commands, CONSOLE_TAB_TOP, [['雇佣', 'rifle'], ['研究', 'research']],
             this.tab === 'recruit' ? 0 : 1, i => this.switchTab(i === 0 ? 'recruit' : 'research'));
@@ -582,8 +610,7 @@ export class BattleScreen {
         const { hit, face, symbol, text } = this.tabs.controls[1];
         const canResearch = !this.recoveryPending || this.model.clearedWaves >= 1;
         for (const node of [hit, face.node, symbol.node, text.node]) node.active = canResearch;
-        const rifleOnly = this.recoveryPending && !this.model.levels.miner && (this.waitingForMiner || !(this.model.levels.armor && this.model.levels.repair));
-        this.lists!.recruit.showRifleOnly(rifleOnly, !this.waitingForMiner);
+        this.lists!.recruit.showRifleOnly(!this.minerRevealed, !this.fortified);
     }
 
     private inspect(key: SoldierKind) {
@@ -615,10 +642,11 @@ export class BattleScreen {
 
     private purchase(key: Upgrade) {
         if (!this.canPurchase) return false;
-        if (this.waitingForMiner && (key === 'miner' || key === 'capacity')) return false;
+        if (this.recoveryPending && !this.baseRevealed && key === 'base') return false;
+        if (this.showOpening && !this.minerRevealed && (key === 'miner' || key === 'capacity')) return false;
         // Keep the first wave deterministic until the repair lesson.
         const step = this.opening?.target;
-        if (this.showOpening && this.recoveryPending && !this.waitingForMiner && key === 'rifle'
+        if (this.showOpening && this.recoveryPending && !this.fortified && key === 'rifle'
             && this.model.levels.rifle) return false;
         if (this.opening && (!step || key !== guidedPurchase(step))) return false;
         const research = this.tab === 'research';
@@ -638,13 +666,7 @@ export class BattleScreen {
         if (this.opening && step) {
             this.opening.completed(step, this.model);
             if (step === 'hire') this.actions.recruitedReinforcement();
-            if (this.opening.done && this.recoveryPending) {
-                if (this.showOpening && !this.model.levels.miner) {
-                    this.waitingForMiner = true;
-                    this.updateTutorialCommands();
-                }
-                else this.finishRecovery();
-            }
+            if (this.opening.done) this.updateTutorialCommands();
         }
         this.feedback.play(research ? 'upgrade' : 'deploy', 165);
         const repeating = this.purchaseHold.active;

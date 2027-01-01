@@ -1,7 +1,17 @@
 import { finalWave } from './Waves';
 import { buildings } from './Buildings';
 
-export const startingWallet = { gold: 500, blueprints: 20, diamonds: 100 };
+export const startingWallet = { gold: 500, blueprints: 0, diamonds: 100 };
+export const systemUnlockWaves = { buildings: 10, sentinels: 50, archives: 80 } as const;
+
+/** Starter supplies belong to the first clear that opens their system. */
+export function unlockGifts(previous: number, best: number) {
+    const crossed = (wave: number) => previous < wave && best >= wave;
+    return {
+        blueprints: crossed(systemUnlockWaves.buildings) ? 20 : 0,
+        archiveTokens: crossed(systemUnlockWaves.archives) ? 1 : 0,
+    };
+}
 export const settlementAdLimit = 3;
 export function hourlyGold(goldPerWave: number, bestClearedWave: number) {
     return goldPerWave * Math.max(10, bestClearedWave);
@@ -53,7 +63,7 @@ export function localDate(now: Date) {
 export class DailyShop {
     private stock: ShopSave;
 
-    constructor(now = new Date(), private readonly random = Math.random) {
+    constructor(now = new Date(), private readonly random = Math.random, private readonly bestWave = () => 0) {
         this.stock = this.newStock(now, startingWallet.diamonds);
     }
 
@@ -125,7 +135,13 @@ export class DailyShop {
                     sold: false, payment: 'diamonds' });
             }
         }
-        return result;
+        const best = this.bestWave();
+        return result.filter(item => {
+            if (item.kind === 'blueprints') return best >= systemUnlockWaves.buildings;
+            if (item.kind === 'tickets') return best >= systemUnlockWaves.sentinels;
+            if (item.kind === 'archiveTokens') return best >= systemUnlockWaves.archives;
+            return true;
+        });
     }
 
     purchase(tab: number, selected: ShopItem, now = new Date()) {
@@ -222,8 +238,12 @@ type DailySave = ReturnType<typeof emptyReport> & ReturnType<typeof emptyDaily>;
 
 /** Only counters and receipts persist. The wave, units and resources of a battle never enter this data. */
 export class DailyTasks {
-    private report = emptyReport(new Date());
+    private report: ReturnType<typeof emptyReport>;
     private progress = emptyDaily();
+
+    constructor(private readonly bestWave = () => 0, private readonly now = () => new Date()) {
+        this.report = emptyReport(this.now());
+    }
 
     restore(value?: Partial<DailySave>) {
         if (!value || value.date !== this.report.date) return;
@@ -241,7 +261,7 @@ export class DailyTasks {
         }
     }
 
-    refresh(now = new Date()) {
+    refresh(now = this.now()) {
         const fresh = emptyReport(now);
         if (fresh.date === this.report.date) return false;
         this.report = fresh;
@@ -266,7 +286,8 @@ export class DailyTasks {
     get summary() { return this.report; }
     get save(): DailySave { return { ...this.report, ...this.progress }; }
     get missions() {
-        return dailyMissions.map(mission => {
+        return dailyMissions.filter(mission => mission.kind !== 'blueprints'
+            || this.bestWave() >= systemUnlockWaves.buildings).map(mission => {
             const { key, goal } = mission;
             const value = key === 'objectives' ? this.report.combat + this.report.supply + this.report.recruit : this.progress[key];
             const claimed = this.progress.claimed.includes(key);

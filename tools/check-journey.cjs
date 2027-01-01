@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const load = require('./load-game.cjs').gameLoader();
 const { Defense, isSoldierKind, systemUnlockWaves } = load('./Defense');
 const { buildingUpgrade, offlineHoursLimit } = load('./Buildings');
-const { startingWallet, hourlyGold, settlementAdLimit, claimPass, achievements, claimAchievement } = load('./Rewards');
+const { startingWallet, hourlyGold, settlementAdLimit, claimPass, achievements, claimAchievement, unlockGifts } = load('./Rewards');
 const { ArchiveCollection, archiveKeys } = load('./Archives');
 const { AccessoryCollection } = load('./AccessoryCollection');
 const profile = new Defense(() => 0);
@@ -109,12 +109,12 @@ function deploy(game, wave) {
 function play(run) {
     const game = run === 1 ? Defense.firstBattle() : new Defense(random, random);
     game.setMapBounds(540, 544, 496);
-    game.applyPermanentUpgrades(profile, sentinels.loadout, sentinels.levels, archives.levels);
+    game.applyPermanentUpgrades(profile, sentinels.loadout, sentinels.levels, archives.levels, best);
     let cleared = 0;
     assert.equal(game.population, 0);
     if (run === 1) {
         // The first entry goes directly to battle, before any permanent purchases.
-        assert.equal(game.ore, 25);
+        assert.equal(game.ore, 50);
         assert.equal(game.oil, 0);
         assert.equal(game.repair, 0);
     } else if (run === 2) {
@@ -134,7 +134,11 @@ function play(run) {
         }
         if (game.objective.ready) game.claimObjective();
         if (run === 1 && !game.finished && game.levels.repair) {
-            if (!game.levels.miner && game.minerLessonUnlocked && !game.blockage('miner')) game.buy('miner');
+            if (game.levels.base === 1 && game.hp >= 8) {
+                game.ore += 300;
+                assert.equal(game.buy('base'), '');
+                assert.equal(game.buy('miner'), '');
+            }
             if (game.levels.miner && !game.levels.capacity && !game.blockage('capacity')) game.buy('capacity');
             if (game.levels.capacity && game.levels.rifle === 1 && !game.blockage('rifle')) game.buy('rifle');
         }
@@ -163,6 +167,7 @@ function play(run) {
     for (const wave of [20, 30, systemUnlockWaves.sentinels, systemUnlockWaves.archives, 100]) {
         if (best < wave && cleared >= wave) milestones.set(wave, run);
     }
+    const gifts = unlockGifts(best, cleared);
     best = Math.max(best, cleared);
     assert(game.lost || cleared === 100);
     const rewards = game.settlement;
@@ -174,10 +179,10 @@ function play(run) {
         extraGold += rewards.gold;
         profile.ore += rewards.gold;
     }
-    plans += rewards.blueprints;
+    plans += rewards.blueprints + gifts.blueprints;
     profile.ore += rewards.gold;
     sentinels.tickets += rewards.tickets ?? 0;
-    archives.tokens += rewards.archiveTokens ?? 0;
+    archives.tokens += (rewards.archiveTokens ?? 0) + gifts.archiveTokens;
     if (run === 1) {
         for (const key of ['armor', 'armor', 'repair', 'repair']) assert.equal(profile.buy(key), '');
         assert.equal(profile.ore, startingWallet.gold + rewards.gold - 56);

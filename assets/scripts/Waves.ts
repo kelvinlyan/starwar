@@ -73,17 +73,23 @@ export function planWave(wave: number, airDefense: boolean, extraEnemies: boolea
     };
 }
 
-// Interpolate multiplicatively so adjacent waves progress smoothly between milestones.
-// Boss HP is independent of the number of smaller enemies in a pack.
+// Normal enemies and ordinary bosses follow separate geometric curves. After wave 200
+// the curves flatten so a squad that cleared the main challenges can keep advancing.
 const healthCurve = [
     // Wave, normal HP, boss HP before traits
     [1, 5, 0], [5, 7, 0], [10, 12, 0], [11, 15, 0],
-    [20, 65, 2700], [30, 180, 7800], [40, 340, 17000],
-    [50, 550, 35000], [60, 900, 82000], [80, 1700, 200000],
-    [100, 3100, 350000], [150, 6000, 560000], [200, 9600, 800000],
-    [300, 16500, 1200000], [500, 33000, 2200000], [750, 52000, 3500000],
-    [1000, 74000, 4800000],
+    [20, 32, 1_100], [30, 58, 1_900], [40, 195, 8_000],
+    [50, 440, 24_000], [60, 780, 65_000], [80, 1_700, 190_000],
+    [100, 3_500, 640_000], [120, 12_500, 15_000_000], [140, 36_000, 110_000_000],
+    [160, 85_000, 460_000_000], [180, 150_000, 820_000_000], [200, 215_000, 1_400_000_000],
+    [300, 295_000, 1_500_000_000], [500, 460_000, 1_650_000_000],
+    [750, 630_000, 1_850_000_000], [1000, 800_000, 2_000_000_000],
 ] as const;
+
+// Apply only to the boss on this wave. Interpolating a peak would also harden its neighbours.
+const bossHealthMultiplier: Readonly<Partial<Record<number, number>>> = {
+    100: 1.6, 120: 2, 140: 2, 160: 2.1, 180: 2, 200: 10,
+};
 
 function healthAt(wave: number, column: 1 | 2) {
     const i = healthCurve.findIndex(([end]) => wave <= end);
@@ -105,7 +111,7 @@ export function enemyAt(plan: WavePlan, index: number) {
     const kind = heavy ? 'brute' : runner ? 'runner' : 'crawler';
     const airborne = runner && plan.flyers && (formation === 'air' || formation !== 'sprint' && ordinal % 4 !== 0);
     const age = Math.max(0, wave - 10);
-    const hp = Math.round(boss ? healthAt(wave, 2) * bosses[boss].health
+    const hp = Math.round(boss ? healthAt(wave, 2) * bosses[boss].health * (bossHealthMultiplier[wave] ?? 1)
         : healthAt(wave, 1) * (opening ? 1 : heavy ? 2.2 : runner ? 0.72 : 1));
     const damage = opening ? openingWaves.damage : (1 + age * 0.075) * (boss ? bosses[boss].damage : heavy ? 1.7 : runner ? 0.8 : 1);
     const speed = boss ? bosses[boss].speed : (heavy ? 21 : runner ? 65 : 40) + Math.min(16, wave);

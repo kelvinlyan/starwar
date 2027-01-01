@@ -14,7 +14,7 @@ Cocos Creator 3.8.8 和 TypeScript 开发的竖屏基地防守游戏。在局外
 
 1. 在 Cocos Dashboard 导入仓库根目录，使用 Cocos Creator 3.8.8 打开。
 2. 在资源面板中双击 [Outpost.scene](assets/scenes/Outpost.scene)，点击编辑器顶部的预览按钮。
-3. 新档直接进入[首战引导](docs/preview/opening-channel.webp)。基地降至 7 点生命后，点机枪兵右侧的「25」雇佣守军。守住第 1 回合后，按手势打开「研究」，依次升级「基地生命值」和「基地恢复速度」，再按引导购买矿车并扩充人口。结算后跟随手势在「升级」中永久强化基地，再次进攻。单局守住 10 回合后回到首页，即可进入「建筑」。
+3. 新档直接进入[首战引导](docs/preview/opening-channel.webp)。基地降至 7 点生命后，点机枪兵右侧的「25」雇佣守军。守住第 1 回合后，按手势打开「研究」，依次升级「基地生命值」和「基地恢复速度」，回血期间可自由操作。生命恢复到 8 点后领取友星支援，按引导升级基地、雇佣矿车。结算后跟随手势在「升级」中永久强化基地，再次进攻。单局守住 10 回合后回到首页，即可进入「建筑」。
 
 ### 运行本地试玩版
 
@@ -29,7 +29,8 @@ CocosCreator.exe --project . --build "configPath=tools/cute-web.json"
 ## 玩法速查
 
 - [战斗与情报](docs/gameplay.md#一局战斗)　每回合 20 秒。每逢第 10、20、30 等回合，需要计时结束并清场。情报倒计时期间部队继续行动，弹窗关闭后开始下一回合。最终回合清场后直接通关。
-- [建筑](docs/gameplay.md#永久建筑) · [哨兵](docs/accessories.md) · [档案](docs/gameplay.md#档案)　单局守住第 10、50、80 回合后依次开放。
+- [建筑](docs/gameplay.md#永久建筑) · [哨兵](docs/accessories.md) · [档案](docs/gameplay.md#档案)　单局守住第 10、50、80 回合后依次开放，图纸、芯片、密钥分别从解锁当回合开始掉落。
+- [新号成长实测](docs/daily-progression.md)　每天 6 局，比较均衡、经济优先、火力优先和纯机枪打法的每日收益与首次突破时间。
 - [局外升级](docs/upgrade-balance.md) · [战斗研究](docs/gameplay.md#战斗研究)　常驻升级消耗金币。局内消耗矿物和石油，临时研究与部署只在当局生效。
 - [兵种与技能](docs/gameplay.md#兵种与技能)　8 个兵种在 Lv.10、30、50 解锁技能。用浏览器打开本地[动作预览](docs/preview/motion.html)，可切换兵种、怪物和采集车，支持慢放和逐帧查看。
 

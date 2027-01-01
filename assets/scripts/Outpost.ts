@@ -19,7 +19,7 @@ import { hasRewards, RewardAmounts, showReward } from './RewardPanel';
 import { skillLevels } from './UnitSkills';
 import {
     achievements, claimAchievement, claimPass, DailyKey, DailyShop, DailyTasks, localDate, passRewards, passSummary, passTracks, PassTrack, Prize, shopSections, shopRefreshLimit, ShopItem,
-    hourlyGold, settlementAdLimit, startingWallet,
+    hourlyGold, settlementAdLimit, startingWallet, unlockGifts,
 } from './Rewards';
 import { battlefieldWidth as WIDTH, Defense, designWidth as DESIGN_WIDTH, finalWave, isSoldierKind, SoldierKind, systemUnlockWaves, Upgrade, upgrades } from './Defense';
 import { showUnitDetails } from './UnitDetails';
@@ -102,8 +102,8 @@ export class Outpost extends Component {
     private playerPanel?: PlayerPanel;
     private identity: PlayerIdentity = { ...defaultIdentity };
     private clearedWaves = 0;
-    private daily = new DailyTasks();
-    private shop = new DailyShop();
+    private daily = new DailyTasks(() => this.rewardWave);
+    private shop = new DailyShop(new Date(), Math.random, () => this.rewardWave);
     private settlementAds?: { date: number; used: number };
     private achievementClaims = new Set<number>();
     private taskScroll?: ScrollView;
@@ -136,6 +136,7 @@ export class Outpost extends Component {
     private blueprints = startingWallet.blueprints;
     private selectedBuilding?: Building;
     private bestClearedWave = 0;
+    private giftsThrough = 0;
     private testUnlocks = unlockBuildingsAndSentinelsForTesting;
     private profileKey = PROFILE_KEY;
     private openingPending = false;
@@ -151,6 +152,16 @@ export class Outpost extends Component {
 
     private requiredWaveForPage(page: Page) {
         return this.testUnlocks ? 0 : pageUnlockWaves[page] ?? 0;
+    }
+
+    private get rewardWave() { return this.testUnlocks ? finalWave : this.bestClearedWave; }
+
+    private grantUnlockGifts() {
+        if (this.rewardWave <= this.giftsThrough) return;
+        const gifts = unlockGifts(this.giftsThrough, this.rewardWave);
+        this.blueprints += gifts.blueprints;
+        this.archives.tokens += gifts.archiveTokens;
+        this.giftsThrough = this.rewardWave;
     }
 
     private get activeArchiveLevels() {
@@ -219,6 +230,7 @@ export class Outpost extends Component {
             const raw = sys.localStorage.getItem(this.profileKey);
             if (!raw) {
                 this.openingPending = !this.testUnlocks;
+                this.grantUnlockGifts();
                 return;
             }
             const data = JSON.parse(raw);
@@ -251,6 +263,10 @@ export class Outpost extends Component {
             if (Number.isSafeInteger(data.bestClearedWave) && data.bestClearedWave >= 0 && data.bestClearedWave <= finalWave) {
                 this.bestClearedWave = data.bestClearedWave;
             }
+            // Older saves received both starter packs at creation, even before the pages opened.
+            this.giftsThrough = Number.isSafeInteger(data.giftsThrough) && data.giftsThrough >= 0
+                ? data.giftsThrough : systemUnlockWaves.archives;
+            this.grantUnlockGifts();
             if (Number.isSafeInteger(data.lastActiveAt) && data.lastActiveAt > 0) {
                 this.accrueOfflineTime(data.lastActiveAt);
             }
@@ -283,7 +299,8 @@ export class Outpost extends Component {
                 lesson: this.lesson,
                 achievements: [...this.achievementClaims],
                 preferences: this.feedback.prefs,
-                blueprints: this.blueprints, bestClearedWave: this.bestClearedWave, passClaims: [...this.passClaims],
+                blueprints: this.blueprints, bestClearedWave: this.bestClearedWave, giftsThrough: this.giftsThrough,
+                passClaims: [...this.passClaims],
                 offlineTime: this.offlineTime, offlineCredit: this.offlineCredit,
                 offlinePendingCredit: this.offlinePendingCredit, lastActiveAt: this.hiddenAt ?? Date.now(),
             }));
@@ -345,6 +362,7 @@ export class Outpost extends Component {
         this.lastCleared = cleared;
         this.clearedWaves += newWaves;
         this.bestClearedWave = Math.max(this.bestClearedWave, cleared);
+        this.grantUnlockGifts();
         return newWaves > 0;
     }
 
@@ -471,20 +489,24 @@ export class Outpost extends Component {
     }
 
     private startBattle(showOpening = false) {
-        const retry = !showOpening && this.lesson === 'retry';
+        if (!showOpening && this.lesson === 'retry') {
+            this.lesson = undefined;
+            this.saveProfile();
+        }
         this.playerPanel = undefined;
         this.reward = undefined;
         this.feedback.play('deploy');
         this.lastCleared = this.lastKills = 0;
         const model = showOpening ? Defense.firstBattle() : new Defense();
         const loadout = this.bestClearedWave >= this.requiredWaveForPage('哨兵') ? this.accessories.loadout : [];
-        model.applyPermanentUpgrades(this.profile, loadout, this.accessories.levels, this.activeArchiveLevels);
+        model.applyPermanentUpgrades(this.profile, loadout, this.accessories.levels, this.activeArchiveLevels, this.rewardWave);
         if (this.testUnlocks) {
             model.levels.oilUnlock = 1;
             model.ore += 100_000;
             model.oil += 100_000;
         }
         const bestBefore = this.bestClearedWave;
+        const giftsBefore = this.giftsThrough;
         this.homeTab = undefined;
         this.battle = new BattleScreen(this.ui, model, {
             recruitedReinforcement: () => {
@@ -536,16 +558,17 @@ export class Outpost extends Component {
             settle: () => {
                 const loot = model.settlement;
                 this.recordBattleProgress(model);
-                if (showOpening || retry) {
-                    this.lesson = this.bestClearedWave >= systemUnlockWaves.buildings ? 'building'
-                        : showOpening ? 'upgrade' : 'retry';
-                }
+                if (showOpening) this.lesson = 'upgrade';
                 this.profile.ore += loot.gold;
                 this.blueprints += loot.blueprints;
                 this.accessories.tickets += loot.tickets ?? 0;
                 this.archives.tokens += loot.archiveTokens ?? 0;
                 if (loot.diamonds) this.shop.creditDiamonds(loot.diamonds);
                 this.saveProfile();
+                // Include supplies already credited at the unlock checkpoint in the result tiles.
+                const gifts = unlockGifts(giftsBefore, this.giftsThrough);
+                loot.blueprints += gifts.blueprints;
+                if (gifts.archiveTokens) loot.archiveTokens = (loot.archiveTokens ?? 0) + gifts.archiveTokens;
                 return loot;
             },
         }, this.feedback, () => this.saveProfile(), showOpening);
@@ -766,9 +789,10 @@ export class Outpost extends Component {
     private makePageFooter(root: Node, y: number, page: Page) {
         const ui = this.ui;
         ui.panel(root, 'dock', -8, y, WIDTH + 16, NAV_HEIGHT + 18 + this.bottom);
-        ui.icon(root, 'back', 44, y + 46, 28);
+        const face = ui.icon(root, 'back', 44, y + 46, 28);
         label(root, '返回', 72, y + 46, 92, 20, INK, false, true);
-        button(root, '返回主界面', 8, y + 9, 155, 74, () => this.back());
+        const hit = button(root, '返回主界面', 8, y + 9, 155, 74, () => this.back());
+        if (page === '升级') this.guideButton = { hit, face };
         const nameWidth = page.length * 25;
         const right = WIDTH - 25;
         ui.icon(root, pageIcons[page], right - nameWidth - 27, y + 45, 42);
@@ -779,10 +803,14 @@ export class Outpost extends Component {
         const { ui, profile } = this;
         ui.picture(root, 'shade', 0, -this.top, WIDTH, 73 + this.top, '#a4b2cbd8');
         ui.icon(root, 'logo', 78, 36, 115);
-        if (page === '商店') {
+        const plansUnlocked = this.rewardWave >= systemUnlockWaves.buildings;
+        if (page === '商店' && plansUnlocked) {
             this.wallet(root, 159, 17, 116, 'coin', inventory(profile.ore));
             this.wallet(root, 282, 17, 116, 'plan', inventory(this.blueprints));
             this.wallet(root, 405, 17, 121, 'diamond', inventory(this.shop.diamonds));
+        } else if (page === '商店') {
+            this.wallet(root, 223, 17, 148, 'coin', inventory(profile.ore));
+            this.wallet(root, 378, 17, 148, 'diamond', inventory(this.shop.diamonds));
         } else if (page === '哨兵' || page === '档案') {
             const craft = page === '哨兵';
             const name = craft ? '芯片' : '密钥';
@@ -802,8 +830,8 @@ export class Outpost extends Component {
         } else if (page === '建筑') {
             this.wallet(root, 378, 17, 148, 'plan', inventory(this.blueprints));
         } else {
-            this.wallet(root, 223, 17, 148, 'coin', inventory(profile.ore));
-            this.wallet(root, 378, 17, 148, 'plan', inventory(this.blueprints));
+            this.wallet(root, plansUnlocked ? 223 : 378, 17, 148, 'coin', inventory(profile.ore));
+            if (plansUnlocked) this.wallet(root, 378, 17, 148, 'plan', inventory(this.blueprints));
         }
     }
 
@@ -845,7 +873,7 @@ export class Outpost extends Component {
         const sections = shopSections.map((title, i) => {
             const offers = shop.offers(i).map(offer => makeOffer(i, offer));
             return { title, offers, height: 54 + 213 * Math.ceil(offers.length / 3) };
-        });
+        }).filter(section => section.offers.length);
         const total = sections.reduce((height, section) => height + section.height, 0);
         const { content, scroll } = ui.scroll(root, '商店商品', 29, frameY + 15, 482, viewHeight, total, offset, SCALE);
         this.shopScroll = scroll;
@@ -1134,15 +1162,16 @@ export class Outpost extends Component {
     private makeUpgradePanel(root: Node, navTop: number, offset: number) {
         this.upgradeFx.mount(root);
         const guided = this.lesson === 'upgrade' ? this.nextGuidedUpgrade() : undefined;
-        if (guided) this.upgradeTab = guided === 'rifle' ? 'recruit' : 'research';
+        if (guided && guided !== 'rifle') this.upgradeTab = 'research';
         const research = this.upgradeTab === 'research';
         const model = this.profile;
         const keys = research ? model.permanentResearchOptions(this.bestClearedWave) : model.unitOptions;
         this.banner(root, 'armory', research ? '常驻研究' : '兵种升级', '升级效果在每场战斗中生效');
-        this.ui.tabPair(root, 219, [['研究', 'research'], ['雇佣', 'rifle']], research ? 0 : 1, i => {
+        const selectTab = (i: number) => {
             this.upgradeTab = i === 0 ? 'research' : 'recruit';
             this.layout(true);
-        });
+        };
+        const tabs = this.ui.tabPair(root, 219, [['研究', 'research'], ['雇佣', 'rifle']], research ? 0 : 1, selectTab);
         const listHeight = navTop - 307;
         const list = new UpgradeList(this.ui, root, model, this.upgradeTab, true, keys, 290, listHeight,
             offset, SCALE, key => this.purchasePermanent(key), key => {
@@ -1162,17 +1191,31 @@ export class Outpost extends Component {
             label(root, hint, 270, cy + 59, 458, 16, INK, true, true, 1);
         }
         this.upgradeList = list;
+        const rifleLevel = model.unitUpgrades.rifle ?? 0;
+        if (this.lesson === 'retry') {
+            this.guideTick = homeGuide(this.ui, root, this.feedback, 'back', this.guideButton!, () => {
+                this.back();
+                return true;
+            }, rifleLevel === 1);
+            return;
+        }
+        if (guided === 'rifle' && research) {
+            this.guideTick = homeGuide(this.ui, root, this.feedback, 'openRecruit', tabs.controls[1], () => {
+                selectTab(1);
+                return true;
+            });
+            return;
+        }
         if (guided) {
             const key = guided;
-            const step = key === 'rifle' ? 'trainRifle'
+            const step = key === 'rifle' ? (rifleLevel ? 'trainAgain' : 'trainRifle')
                 : key === 'armor' ? (model.levels.armor ? 'fortifyAgain' : 'fortify')
                 : (model.levels.repair ? 'restoreAgain' : 'restore');
             this.guideTick = homeGuide(this.ui, root, this.feedback, step, list.purchaseButton(key)!, () => {
                 if (!this.purchasePermanent(key)) return false;
-                if (this.lesson === 'retry') this.back();
-                else if (key !== 'rifle') this.layout(true);
+                if (this.lesson === 'retry' || key !== 'rifle' || !rifleLevel) this.layout(true);
                 return true;
-            });
+            }, step === 'trainAgain' && rifleLevel === 1);
         }
     }
 

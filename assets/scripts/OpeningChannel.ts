@@ -4,11 +4,13 @@ import type { Feedback } from './Feedback';
 import { guideHand } from './GuideHand';
 import { AMBER, BLUE, button, ButtonHold, color, INK, label, MINT, nodeAt, Visuals } from './Visuals';
 
-export type GuideStep = 'hire' | 'research' | 'armor' | 'repair' | 'miner';
-type HomeStep = 'upgrade' | 'fortify' | 'fortifyAgain' | 'restore' | 'restoreAgain' | 'trainRifle' | 'retry' | 'building';
+export type GuideStep = 'hire' | 'research' | 'armor' | 'repair' | 'base' | 'recruit' | 'capacity' | 'miner';
+export type Notice = 'repaired' | 'support' | 'upgraded' | 'mining' | 'farewell';
+type HomeStep = 'upgrade' | 'fortify' | 'fortifyAgain' | 'restore' | 'restoreAgain' | 'openRecruit' | 'trainRifle' | 'trainAgain' | 'back' | 'retry' | 'building';
 type Highlight = GuideStep | HomeStep;
 type GuideTarget = { hit: Node; face: Sprite | Graphics; readout?: Node };
-type Cue = 'contact' | 'call' | 'reply' | Highlight;
+type BattleCue = 'contact' | 'call' | 'reply' | Notice | GuideStep;
+type Cue = 'rifleInfo' | BattleCue | HomeStep;
 type TextFrame = { at: number; first: string; second: string; keyDown?: boolean };
 const cueDuration = 3;
 
@@ -38,8 +40,11 @@ const messages = {
     fortifyAgain: transmission('月背哨站', '再加固一次。', '下次出击就有 16 点生命。'),
     restore: transmission('月背哨站', '上次受损后只能临时抢修。', '这次让基地开局就能回血。'),
     restoreAgain: transmission('月背哨站', '再升一级恢复速度。', '每秒可以恢复 0.6 点生命。'),
-    trainRifle: transmission('月背哨站', '基地加固完毕！', '用剩下的金币连续升级机枪兵。'),
-    retry: transmission('月背哨站', '准备就绪，重新出击！', '守住第 10 回合，解锁建筑。'),
+    openRecruit: transmission('月背哨站', '基地加固完毕！', '接下来，强化机枪兵。'),
+    trainRifle: transmission('月背哨站', '先升级一次机枪兵。', ''),
+    rifleInfo: transmission('月背哨站', '升级将提高机枪兵的攻击力', '及解锁更多能力'),
+    trainAgain: transmission('月背哨站', '再升级几次吧！', ''),
+    back: transmission('月背哨站', '准备就绪！', '让我们重新出击吧！'),
     building: transmission('月背哨站', '我们守住了第 10 回合！', '「建筑」已开放，去看看吧。'),
     contact: transmission('月背哨站', '指挥官，这里是月背哨站。', '附近十二座哨站都失联了。'),
     call: transmission('月背哨站', '等等……我看到它们了！', '是虫群！'),
@@ -48,7 +53,14 @@ const messages = {
     research: transmission('机枪兵', '暂且守住了！基地还在冒烟。', '指挥官，快打开「研究」！'),
     armor: transmission('月背哨站', '研究「基地生命值」。', '生命值和上限各增加 2 点。'),
     repair: transmission('月背哨站', '研究「基地恢复速度」。', '让基地每秒恢复 0.2 点生命。'),
-    miner: transmission('月背哨站', '指挥官，雇佣一辆矿车吧！', '每秒能多采 1 单位矿物。'),
+    repaired: transmission('月背哨站', '基地已修复完成大半。', ''),
+    support: transmission('月背哨站', '为抵抗虫群，', '友星支援了300矿物。'),
+    base: transmission('月背哨站', '先升级基地吧。', ''),
+    upgraded: transmission('月背哨站', '升级基地，将解锁更多的', '研究与兵种。'),
+    capacity: transmission('月背哨站', '人口已满，先扩充人口，', '给矿车留一个名额。'),
+    recruit: transmission('月背哨站', '接着，雇佣一辆矿车吧', ''),
+    mining: transmission('月背哨站', '矿车每秒采集1点矿物', ''),
+    farewell: transmission('月背哨站', '接下去，请好好守护我们的基地吧！', '祝你好运！'),
 };
 
 function outline(parent: Node, x: number, y: number, w: number, h: number, tint: string) {
@@ -100,6 +112,7 @@ function buttonGuide(root: Node, { hit, face, readout }: GuideTarget, step: High
     const pointUp = step === 'armor' || step === 'repair' || step === 'fortify' || step === 'fortifyAgain'
         || step === 'restore' || step === 'restoreAgain';
     if (pointUp) hand.angle = 90;
+    if (step === 'recruit' || step === 'back') hand.angle = -90;
     // Same hit box, face, drag cancellation and purchase path. The hold clock is frozen.
     button(focus, hit.name, -w, -h, width, height, press, face, hold);
     return (age: number) => {
@@ -115,6 +128,7 @@ function buttonGuide(root: Node, { hit, face, readout }: GuideTarget, step: High
         const pulse = (1 - Math.cos(age * 7)) / 2;
         border.opacity = Math.round(170 + 85 * pulse);
         if (pointUp) hand.setPosition(0, -h - 14 + 10 * pulse);
+        else if (step === 'recruit' || step === 'back') hand.setPosition(0, h + 14 - 10 * pulse);
         else hand.setPosition(-w - 14 + 10 * pulse, 3);
     };
 }
@@ -149,9 +163,13 @@ function channelView<T extends Highlight>(ui: Visuals, surface: Node, bottom: nu
             root.destroy();
             return;
         }
-        for (const guide of guides) guide.draw(guide.step === cue ? age : -1);
-        card.active = cue !== 'waiting';
-        if (cue === 'waiting') return;
+        const showHand = cue !== 'back' || index === messages.back.frames.length - 1;
+        for (const guide of guides) guide.draw(showHand && guide.step === cue ? age : -1);
+        if (cue === 'waiting' || cue === 'miner' || cue === 'retry') {
+            card.active = false;
+            return;
+        }
+        card.active = true;
         const frame = messages[cue].frames[index];
         if (cue !== last) {
             last = cue;
@@ -170,33 +188,55 @@ function channelView<T extends Highlight>(ui: Visuals, surface: Node, bottom: nu
 }
 
 export function homeGuide(ui: Visuals, surface: Node, feedback: Feedback, step: HomeStep, target: GuideTarget,
-    press: () => boolean) {
+    press: () => boolean, explainRifle = false) {
     const height = surface.getComponent(UITransform)!.height;
-    const bottom = step === 'upgrade' || step === 'building' ? height - 105 : step === 'retry' ? height * 0.6 : 208;
+    const bottom = step === 'upgrade' || step === 'building' || step === 'back' ? height - 105 : step === 'retry' ? height * 0.6 : 208;
     const draw = channelView<HomeStep>(ui, surface, bottom, { [step]: target }, press);
-    const frames = messages[step].frames;
+    let cue: HomeStep | 'rifleInfo' = explainRifle ? 'rifleInfo' : step;
     let age = 0, index = 0;
-    draw(step, 0, 0, false);
+    draw(cue, 0, 0, false);
     return (dt: number) => {
         age += dt;
+        if (cue === 'retry') {
+            draw(cue, age, 0, false);
+            return;
+        }
+        const frames = messages[cue].frames;
+        if (cue === 'rifleInfo' && age >= frames[frames.length - 1].at + 1.5) {
+            cue = step;
+            age = index = 0;
+            draw(cue, age, index, false);
+            return;
+        }
         const before = index;
         while (index + 1 < frames.length && frames[index + 1].at <= age) index++;
         const key = frames[index].keyDown;
         if (index !== before && key !== undefined) feedback.radioKey(key);
-        draw(step, age, index, false);
+        draw(cue, age, index, false);
     };
 }
 
 /** Rebuilding the HUD replaces the view, not the conversation. */
 export class OpeningChannel {
+    private unlockMarks: UIOpacity[] = [];
+
+    get showingUnlocks() { return this.cue === 'upgraded'; }
+
+    highlightUnlocks(rows: Node[]) {
+        this.unlockMarks = rows.map(row => {
+            const { width, height } = row.getComponent(UITransform)!;
+            return outline(row, width / 2, height / 2, width - 6, height - 6, AMBER);
+        });
+    }
+
     private view?: ReturnType<typeof channelView>;
-    private cue: Cue | 'waiting' | 'done';
+    private cue: BattleCue | 'waiting' | 'done';
     private sighted = false;
     private fromSouth = false;
     private age = 0;
     private frameIndex = 0;
 
-    constructor(private feedback: Feedback, start: Exclude<GuideStep, 'hire'> | 'contact' = 'contact') {
+    constructor(private feedback: Feedback, start: Exclude<GuideStep, 'hire'> | 'contact' | Notice = 'contact') {
         this.cue = start;
     }
 
@@ -208,10 +248,10 @@ export class OpeningChannel {
     get target(): GuideStep | undefined {
         switch (this.cue) {
             case 'hire': case 'research': case 'armor': case 'repair':
-            case 'miner': return this.cue;
+            case 'base': case 'recruit': case 'capacity': case 'miner': return this.cue;
         }
     }
-    get frozen() { return !!this.target || this.cue === 'reply'; }
+    get frozen() { return !this.done && !this.waiting && this.cue !== 'contact' && this.cue !== 'call'; }
     get done() { return this.cue === 'done'; }
 
     mount(ui: Visuals, root: Node, bottom: number, targets: Partial<Record<GuideStep, GuideTarget>>,
@@ -247,20 +287,37 @@ export class OpeningChannel {
     completed(step: GuideStep, model: Defense) {
         if (step !== this.target) return;
         if (step === 'hire') this.show('reply');
+        else if (step === 'base') this.show('upgraded');
+        else if (step === 'recruit') this.show(model.population >= model.capacity ? 'capacity' : 'miner');
+        else if (step === 'capacity') this.show('miner');
+        else if (step === 'miner') this.show('mining');
         else if (!model.levels.armor) this.show('armor');
         else if (!model.levels.repair) this.show('repair');
         else this.show('done');
     }
 
-    update(dt: number) {
+    update(dt: number): Notice | undefined {
         const cue = this.cue;
         if (cue === 'waiting' || cue === 'done') return;
         this.age += dt;
-        if (!this.target && this.age >= cueDuration) {
-            this.show(cue === 'reply' ? 'done' : 'waiting');
+        if (cue === 'miner') {
+            this.render();
             return;
         }
         const frames = messages[cue].frames;
+        if (cue === 'repaired' || cue === 'support' || cue === 'upgraded' || cue === 'mining' || cue === 'farewell') {
+            // Pause for one real second after the last character appears.
+            const hold = cue === 'upgraded' ? 2 : 1;
+            for (const mark of this.unlockMarks) mark.opacity = Math.round(210 + 45 * Math.cos(this.age * 5));
+            if (this.age >= frames[frames.length - 1].at + hold) {
+                for (const mark of this.unlockMarks) mark.node.destroy();
+                this.show('done');
+                return cue;
+            }
+        } else if (!this.target && this.age >= cueDuration) {
+            this.show(cue === 'reply' ? 'done' : 'waiting');
+            return;
+        }
         const before = this.frameIndex;
         while (this.frameIndex + 1 < frames.length && frames[this.frameIndex + 1].at <= this.age) this.frameIndex++;
         const frame = frames[this.frameIndex];

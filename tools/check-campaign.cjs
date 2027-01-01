@@ -17,12 +17,15 @@ const units = Object.keys(upgrades).filter(isSoldierKind);
 Object.assign(profile.levels, {
     base: 5, barracks: 5, tankCamp: 5, airCamp: 5, armor: 120, repair: 60,
     goldMine: 5, oilRefinery: 5, bountyCenter: 5, waveOre: 30, waveOil: 30,
-    rate: 24, damage: 50, airDamage: 9, airRate: 7, tankRate: 9, tankDamage: 9,
+    // An endgame squad needs permanent weapon research to overcome waves 100–200.
+    rate: 120, damage: 120, airDamage: 120, airRate: 120, tankRate: 120, tankDamage: 120,
     infantryTraining: 1, infantryMastery: 1, tankTraining: 1, tankMastery: 1, airTraining: 1, airMastery: 1,
 });
 for (const key of units) profile.unitUpgrades[key] = 50;
 const archives = Object.fromEntries(archiveKeys.map(key => [key, 5]));
-model.applyPermanentUpgrades(profile, [], {}, archives);
+const sentinels = ['mirror', 'research', 'haste', 'boost', 'shield'];
+const sentryLevels = Object.fromEntries(sentinels.map(key => [key, 5]));
+model.applyPermanentUpgrades(profile, sentinels, sentryLevels, archives, finalWave);
 
 function buyUpTo(key, target) {
     while (model.levels[key] < target && !model.blockage(key)) assert.equal(model.buy(key), '');
