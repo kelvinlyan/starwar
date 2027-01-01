@@ -981,7 +981,7 @@ export class Outpost extends Component {
         const finish = () => {
             if (!root.isValid || !root.activeInHierarchy) return;
             status.node.active = false;
-            ui.action(root, '领取奖励', paymentButtons.ad, 124, y + 223, 292, 51, () => {
+                ui.action(root, '领取', paymentButtons.ad, 124, y + 223, 292, 51, () => {
                 if (!root.isValid || !root.activeInHierarchy) return;
                 root.active = false;
                 root.destroy();
